@@ -40,6 +40,8 @@ NOTE_NEEDS_HARDWARE = "needs hardware witness test"
 NOTE_NO_MATCH = "pattern matched no tests"
 NOTE_ALL_SKIPPED = "all linked tests skipped"
 NOTE_NO_EVIDENCE = "no evidence linked"
+NOTE_DOC_MISSING = "listed document not found"
+NOTE_FLAKY = "flaky: outcomes differed across runs"
 
 
 class EvaluationError(Exception):
@@ -60,11 +62,12 @@ class EvidenceResult:
     source: str | None = None
     linked_by: str = "foretell.yaml"  # or "marker"
     details: dict[str, Any] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)  # e.g. NOTE_FLAKY
 
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "kind": self.kind, "name": self.name, "outcome": self.outcome,
                 "trust": self.trust, "message": self.message, "source": self.source,
-                "linked_by": self.linked_by, "details": self.details}
+                "linked_by": self.linked_by, "notes": self.notes, "details": self.details}
 
 
 @dataclass
@@ -91,7 +94,7 @@ class ClauseResult:
 
     @property
     def evidence_count(self) -> int:
-        return sum(1 for e in self.evidence if e.outcome != "no_match")
+        return sum(1 for e in self.evidence if e.outcome not in ("no_match", "missing"))
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "parent": self.catalogue_id, "is_subclause": self.is_subclause,
@@ -130,6 +133,23 @@ class Change:
 
 
 @dataclass
+class ReviewItem:
+    """A change that can hide a problem: kept out of the regression count, but shown for safety review."""
+    clause_id: str
+    catalogue_id: str
+    before: str | None
+    after: str | None
+    before_reason: str | None
+    after_reason: str | None
+    why: str  # "moved to N/A" | "moved to EXCEPTION" | "reason changed"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"clause": self.clause_id, "parent": self.catalogue_id, "before": self.before,
+                "after": self.after, "before_reason": self.before_reason,
+                "after_reason": self.after_reason, "why": self.why}
+
+
+@dataclass
 class Report:
     standard_key: str
     standard_name: str
@@ -142,6 +162,7 @@ class Report:
     baseline_found: bool = False
     baseline_commit: str | None = None
     changes: list[Change] = field(default_factory=list)
+    needs_review: list[ReviewItem] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -184,6 +205,7 @@ class Report:
             "baseline": {"found": self.baseline_found, "commit": self.baseline_commit},
             "regressed_count": self.regressed_count,
             "changes": [c.to_dict() for c in self.changes],
+            "needs_review": [r.to_dict() for r in self.needs_review],
             "warnings": self.warnings,
             "clauses": [c.to_dict() for c in self.clauses],
         }
@@ -253,6 +275,8 @@ def clause_status(applies: bool, exception: str | None, route: str,
     for e in evidence:
         if e.outcome == "no_match":
             notes.append(f"{NOTE_NO_MATCH}: {e.name}")
+        elif e.outcome == "missing":
+            notes.append(e.message)
 
     failed = [e for e in evidence if e.outcome == "fail"]
     if failed:
@@ -303,11 +327,16 @@ def _evidence_for(cfg: ClauseConfig | None, marker_links: list[tuple[TestResult,
         old = items.get(e.key)
         if old is None:
             items[e.key] = e
-        elif e.kind == "test" and _TEST_RANK.get(e.outcome, -1) > _TEST_RANK.get(old.outcome, -1):
-            # Same test id reported twice (e.g. in two result files): keep the worse outcome,
-            # but keep the trust and link of the first entry.
-            e.trust, e.linked_by = old.trust, old.linked_by
-            items[e.key] = e
+        elif e.kind == "test" and e.outcome != old.outcome:
+            # Same test id reported twice with different outcomes (e.g. a rerun file):
+            # the worse outcome wins, the trust and link of the first entry are kept,
+            # and the row is marked flaky.
+            if _TEST_RANK.get(e.outcome, -1) > _TEST_RANK.get(old.outcome, -1):
+                e.trust, e.linked_by, e.notes = old.trust, old.linked_by, old.notes
+                items[e.key] = e
+            kept = items[e.key]
+            if NOTE_FLAKY not in kept.notes:
+                kept.notes.append(NOTE_FLAKY)
 
     if cfg is not None:
         for ev in cfg.evidence:
@@ -330,11 +359,12 @@ def _evidence_for(cfg: ClauseConfig | None, marker_links: list[tuple[TestResult,
                                    name="speed_field_bands", outcome=res.outcome, trust=ev.trust,
                                    message=res.message, source=ev.source, details=res.details))
             elif isinstance(ev, DocumentEvidence):
-                exists = (root / ev.path).exists()
-                msg = "listed, not verified" + ("" if exists else "; file not found in repo")
+                exists = (root / ev.path).is_file()
+                # A listed document that doesn't exist is not evidence: outcome "missing" -> GAP.
+                msg = "listed, not verified" if exists else f"{NOTE_DOC_MISSING}: {ev.path}"
                 name = ev.path + (f" §{ev.section}" if ev.section else "")
                 add(EvidenceResult(key=f"document:{ev.path}#{ev.section or ''}", kind="document", name=name,
-                                   outcome="listed", message=msg,
+                                   outcome="listed" if exists else "missing", message=msg,
                                    details={"path": ev.path, "section": ev.section, "exists": exists}))
 
     # Markers come second: when foretell.yaml links the same test, its trust wins.
@@ -405,6 +435,7 @@ def evaluate(config: ProjectConfig, root: str | Path, *, catalogue: Catalogue | 
         report.baseline_found = True
         report.baseline_commit = (baseline.get("run") or {}).get("commit")
         report.changes = diff(baseline, report)
+        report.needs_review = applicability_changes(baseline, report)
     return report
 
 
@@ -486,6 +517,30 @@ def diff(baseline: dict, report: Report) -> list[Change]:
         cat_id = new.catalogue_id if new else old.get("parent", cid)
         changes.append(Change(cid, cat_id, before, after, is_regression(before, after), ev_changes))
     return changes
+
+
+def applicability_changes(baseline: dict, report: Report) -> list[ReviewItem]:
+    """Moves into N/A or EXCEPTION, and edits to the N/A or exception reason.
+
+    These can hide a problem (a FAIL that becomes N/A no longer blocks), so they are listed
+    for safety review even though they are not regressions.
+    """
+    old_rows = {r["id"]: r for r in baseline.get("clauses", []) if isinstance(r, dict) and "id" in r}
+    items: list[ReviewItem] = []
+    for new in report.clauses:
+        old = old_rows.get(new.id) or {}
+        before = old.get("status")
+        old_reason = old.get("reason") or old.get("exception")
+        new_reason = new.reason or new.exception
+        why = None
+        if new.status in (NA, EXCEPTION) and before != new.status:
+            why = f"moved to {new.status}"
+        elif old and new_reason and old_reason != new_reason:
+            # A reason added or edited. Clearing one (N/A -> applies) is not a review item.
+            why = "reason changed"
+        if why:
+            items.append(ReviewItem(new.id, new.catalogue_id, before, new.status, old_reason, new_reason, why))
+    return items
 
 
 # ---------------------------------------------------------------- git info

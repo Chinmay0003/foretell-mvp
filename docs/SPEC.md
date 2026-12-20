@@ -23,6 +23,7 @@ Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
 - **r2 (2026-12-20).** The product is aimed at AMR makers. Changes: a `robot:` spec-sheet block (§2.1); declared exceptions and the `EXCEPTION` status (§2.3, §3.3); sub-clause IDs with roll-up (§2.4, §3.4); `max_param` no longer tied to Nav2 (§3.2); a new `speed_field_bands` check (§3.2); a new `analytic` trust level; GAP reasons for unmatched patterns and skipped tests; a marker `trust=` argument; an AMR-style demo with two demo PRs (§7); AMR wording (§4). Decisions from the step 0 review are recorded inline.
 - **r3 (2026-12-20).** Open questions resolved: a failing check on an exception clause gives FAIL with a note; regressions are reported with per-evidence changes and the headline "N clauses regressed"; clause 5.1 added to the catalogue; demo PR 2 changed to 1.22 m/s.
 - **r4 (2026-12-20).** Annexes B–E added; exit code 2 for missing or unreadable test results; optional `v_min` and overlapping speed bands; the diff ignores run metadata; per-evidence results in report.json; deterministic ordering.
+- **r5 (2026-12-20).** "Needs review: applicability changed"; a listed document that is missing gives GAP; flaky-test note; step 3 report requirements (§4); demo gets document evidence for 4.7 and 4.12.
 
 ---
 
@@ -204,12 +205,14 @@ Rules are applied top to bottom, and the first match wins:
 | `N/A` | `applies: false`, with the reason shown |
 | `FAIL` | any linked test or check failed. This includes exception clauses, which get the note "clause declared as exception; linked test failed": a declared exception never hides a real failure |
 | `EXCEPTION` | `exception:` declared, with its reason shown |
-| `GAP` | applies, but no usable evidence: none linked; or every test pattern matched no tests ("pattern matched no tests"); or every linked test was skipped ("all linked tests skipped") |
-| `DOC` | only document evidence (listed, not verified) |
+| `GAP` | applies, but no usable evidence: none linked; or every test pattern matched no tests ("pattern matched no tests"); or every linked test was skipped ("all linked tests skipped"); or the only evidence is listed documents whose files don't exist ("listed document not found: docs/x.pdf") |
+| `DOC` | only document evidence whose files exist (listed, not verified) |
 | `NEEDS_HARDWARE` | passed, and all non-document evidence is `sim_only` or `analytic`, and either the route is `sim` or all of it is `analytic`. Shows "needs hardware witness test" |
 | `PASS` | evidence exists and all of it passed |
 
 Warnings such as "pattern matched no tests" are shown on the clause even when other evidence decides its status.
+
+**Tests reported twice** (e.g. a rerun file): the worse outcome wins. If the outcomes differ, the evidence row gets the note "flaky: outcomes differed across runs".
 
 ### 3.4 Sub-clause roll-up
 
@@ -227,21 +230,63 @@ A catalogue clause's summary status is the worst of its own status and its sub-c
      - A `results` glob matched no files. The message names the glob. This is not an error when `foretell.yaml` and the catalogue have no test-linked evidence (config checks and documents only); markers can only be found in results, so they don't count here.
      - A results file can't be parsed (malformed or truncated). The message names the file.
 
+### 3.5a Needs review: applicability changed
+
+Setting `applies: false` or adding an `exception:` can make a failing clause disappear. These changes are **not** counted as regressions, but they are listed under "Needs review: applicability changed" in the report and the comment, even when nothing regressed:
+- any move into N/A or EXCEPTION (including a new sub-clause row declared as an exception);
+- any change to the N/A or exception reason text (an added or edited reason; clearing it by moving back to `applies: true` is not listed).
+
+Example: `4.12 PASS → N/A (reason: "EMC handled by supplier") — needs safety review`.
+
 ### 3.6 Diff and report stability
 
 - The diff compares only clause statuses and evidence outcomes. Timestamp, commit, branch and test durations are ignored, so re-running the same commit gives no changes.
 - `report.json` holds a result and details for every evidence item, not just a status per clause. For `speed_field_bands` that includes every band result. Steps 3 and 5 build on this.
 - Everything is sorted: clauses in catalogue order with sub-clauses after their parent, and evidence by key. Repeated runs therefore give the same `report.json` apart from run metadata.
 
-## 4. Evidence report (static HTML, a single file, light theme)
+## 4. Evidence report
 
-- **Header:** the whole robot block (model, type, mass, payload, documented speeds with source, safety scanners), standard, commit SHA, branch, date, Foretell version, and the "Pre-assessment evidence — not a certification" banner. If any exceptions are declared, a line reads "Declared with exceptions: 4.9.4, A", the way spec sheets do.
-- **Summary chips:** counts of PASS, FAIL, NEEDS_HARDWARE, DOC, GAP, EXCEPTION and N/A.
-- **Changes since main:** the clauses whose status changed.
-- **Clause table:** clause, topic, route, status, evidence count and trust level. Sub-clauses appear as indented rows under their parent.
-  - Click a row to expand it: each evidence item with test name, duration, failure message, file links, the config value vs its limit with the source document, the speed-band table (v_max, protective field, required stopping distance, margin), document references, and exception or N/A reasons.
-- **CSV:** one row per evidence item (clause, topic, status, evidence type, name, result, trust, source). It must open cleanly in Excel (UTF-8 with BOM), because certifiers work in Excel.
-- Use Jinja2 for the template. No JS framework; a little vanilla JS for expanding rows is fine.
+All outputs show units everywhere (m/s, m, s, kg) and never nest brackets. Example: `configured 1.22 m/s > documented max 1.2 m/s — source: Technical file TF-02 §3.1`.
+
+### 4.1 `report.html`
+
+One self-contained file: light theme, no external requests, works offline and prints cleanly to PDF, because safety leads print it. Jinja2 template; no JS framework; a little vanilla JS to expand rows.
+
+- **Header:**
+  - the banner "Pre-assessment evidence — not a certification."
+  - the robot: model, type, payload, documented speed per mode with its source, and safety scanners;
+  - the standard;
+  - "Declared with exceptions: A (…)", with each reason, the way spec sheets do;
+  - commit, branch, date and Foretell version.
+- **Summary row:** counts per status.
+- Directly below, what a reviewer sees first:
+  - **Regressed since main:** each clause's status change, with the evidence changes, one per line.
+  - **Needs review: applicability changed** (§3.5a).
+- **Clause table:** clause, topic, route, status, evidence count, lowest trust level. Sub-clauses are indented under their parent. Click a row to expand it:
+  - every evidence item: test name, duration, failure message, file, flaky note;
+  - config value vs limit, with its source;
+  - document references;
+  - N/A or exception reason;
+  - for `speed_field_bands`, a band table (speed range, protective field, required stopping distance, margin, ok) with the tightest margin highlighted.
+- **GAPs** are grouped as "No evidence yet (N)", split by route (hardware / document / sim / config), so they read as a to-do list rather than a wall of red.
+
+### 4.2 `report.csv`
+
+One row per evidence item: clause, topic, status, evidence type, name, result, trust, source. Clauses with no evidence get one row with an empty evidence type, so every clause is present. UTF-8 with BOM so Excel opens it correctly, ISO 8601 dates, and no merged or summary rows, so it filters cleanly. Certifiers work in Excel.
+
+### 4.3 `report.json`
+
+The engine's full result (§3.6).
+
+### 4.4 `comment.md`
+
+15 lines or fewer when nothing regressed:
+- the headline;
+- regressed clauses, each with its evidence changes, one line each;
+- needs review;
+- one line of GAP and NEEDS_HARDWARE counts;
+- a link to the report artifact;
+- the not-a-certification line.
 
 ## 5. PR gate (GitHub Action)
 
@@ -295,6 +340,7 @@ A separate small repo, laid out like a real AMR company's repo, that shows the f
 - `config/nav2_params.yaml` with `max_vel_x: 1.0` (one example of a navigation config).
 - `config/safety_fields.yaml` as in §3.2.
 - `docs/technical_file.md` holding the documented speeds (TF-02 §3.1).
+- `docs/stability_test_report.md` (document evidence for 4.7) and `docs/emc_report.md` (document evidence for 4.12), so the report looks like a company part-way through its assessment rather than 17 empty rows.
 - Team tests:
   - `tests/test_braking.py`: the illustrative stand-in. It computes stopping distance analytically, `d = v·t_react + v²/(2·a)`, with payload 600 kg, `a ≈ 0.70 m/s²`, `t_react ≈ 0.2 s` and a protective field of 1.35 m. It is marked `clause("4.2")` and `clause("4.8")`.
   - `tests/test_fields.py`: a simple field-geometry check.

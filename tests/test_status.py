@@ -143,3 +143,18 @@ def test_config_evidence_makes_sim_route_pass():
 
 def test_document_ignored_for_needs_hardware():
     assert clause_status(True, None, "sim", [tst("pass", "sim_only"), doc()])[0] == NEEDS_HARDWARE
+
+
+def missing_doc(path="docs/x.pdf"):
+    return EvidenceResult(key=f"document:{path}#", kind="document", name=path, outcome="missing",
+                          message=f"listed document not found: {path}")
+
+
+def test_missing_document_is_gap():
+    status, notes = clause_status(True, None, "document", [missing_doc()])
+    assert status == GAP and notes == ["listed document not found: docs/x.pdf"]
+
+
+def test_missing_document_plus_existing_document_is_doc():
+    status, notes = clause_status(True, None, "document", [missing_doc(), doc()])
+    assert status == DOC and notes == ["listed document not found: docs/x.pdf"]

@@ -197,7 +197,44 @@ def test_duplicate_test_in_two_files_worse_outcome_wins(tmp_path):
     r = rows(run(root))
     ev = next(e for e in r["4.8"].evidence if e.key == "test:tests.test_fields::test_front_field_width")
     assert ev.outcome == "fail" and ev.trust == "sim_only"
+    assert ev.notes == ["flaky: outcomes differed across runs"]
     assert r["4.8"].status == "FAIL"
+
+
+def test_flaky_failed_then_passed_keeps_fail(tmp_path):
+    cases = [c if c[1] != "test_front_field_width" else (c[0], c[1], "failed", [], "timeout") for c in team_cases(1.0)]
+    root = make_repo(tmp_path, cases=cases)
+    (root / "build/test_results/rerun.xml").write_text(junit([
+        ("tests.test_fields", "test_front_field_width", "passed", [], "")]))
+    ev = next(e for e in rows(run(root))["4.8"].evidence if e.name.endswith("test_front_field_width"))
+    assert ev.outcome == "fail" and ev.notes == ["flaky: outcomes differed across runs"]
+
+
+def test_same_outcome_twice_is_not_flaky(tmp_path):
+    root = make_repo(tmp_path)
+    (root / "build/test_results/copy.xml").write_text((root / "build/test_results/pytest.xml").read_text())
+    ev = next(e for e in rows(run(root))["4.8"].evidence if e.name.endswith("test_front_field_width"))
+    assert ev.notes == []
+
+
+def test_missing_document_file_is_gap(tmp_path):
+    root = make_repo(tmp_path)
+    (root / "docs/technical_file.md").unlink()
+    r = rows(run(root))["6"]
+    assert r.status == "GAP" and r.notes == ["listed document not found: docs/technical_file.md"]
+    assert r.evidence_count == 0
+
+
+def test_fail_to_na_listed_for_review_end_to_end(tmp_path):
+    base = run(make_repo(tmp_path / "main", max_vel_x=1.22)).to_dict()     # 4.3 FAIL on main
+    root = make_repo(tmp_path / "pr", max_vel_x=1.22)
+    text = (root / "foretell.yaml").read_text()
+    start, end = text.index('  "4.3":'), text.index('  "4.8":')
+    (root / "foretell.yaml").write_text(text[:start] + '  "4.3": {applies: false, reason: "Speed limited in drive firmware"}\n' + text[end:])
+    report = run(root, baseline=base)
+    assert report.regressed_count == 0 and report.exit_code == 0
+    assert [(i.clause_id, i.before, i.after, i.why) for i in report.needs_review] == [("4.3", "FAIL", "N/A", "moved to N/A")]
+    assert report.to_dict()["needs_review"][0]["after_reason"] == "Speed limited in drive firmware"
 
 
 def test_exception_clause_with_failing_marker_test_fails(tmp_path):

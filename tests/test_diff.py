@@ -82,3 +82,53 @@ def test_load_baseline(tmp_path):
     assert "unsupported format" in load_baseline(p)[1]
     p.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "clauses": []}))
     assert load_baseline(p) == ({"schema_version": SCHEMA_VERSION, "clauses": []}, None)
+
+
+# ---------------------------------------------------------------- needs review (applicability changes)
+
+from foretell.engine import applicability_changes  # noqa: E402
+
+
+def na_row(cid, status, reason=None, exception=None):
+    r = row(cid, status)
+    r.reason, r.exception = reason, exception
+    r.applies = status != "N/A"
+    return r
+
+
+def review(old, new):
+    return [(i.clause_id, i.before, i.after, i.before_reason, i.after_reason, i.why)
+            for i in applicability_changes(as_baseline(old), new)]
+
+
+def test_fail_to_na_needs_review_but_is_not_a_regression():
+    old = report(na_row("4.12", "FAIL"))
+    new = report(na_row("4.12", "N/A", reason="EMC handled by supplier"))
+    assert review(old, new) == [("4.12", "FAIL", "N/A", None, "EMC handled by supplier", "moved to N/A")]
+    (c,) = diff(as_baseline(old), new)
+    assert c.regression is False
+
+
+def test_fail_to_exception_needs_review():
+    old = report(na_row("A", "FAIL"))
+    new = report(na_row("A", "EXCEPTION", exception="Integrator"))
+    assert review(old, new) == [("A", "FAIL", "EXCEPTION", None, "Integrator", "moved to EXCEPTION")]
+
+
+def test_na_to_pass_not_in_review():
+    old = report(na_row("4.10", "N/A", reason="No towing function"))
+    new = report(na_row("4.10", "PASS"))
+    assert review(old, new) == []
+
+
+def test_reason_text_change_needs_review():
+    old = report(na_row("4.10", "N/A", reason="No towing function"))
+    new = report(na_row("4.10", "N/A", reason="Towing disabled in firmware"))
+    assert review(old, new) == [("4.10", "N/A", "N/A", "No towing function", "Towing disabled in firmware", "reason changed")]
+
+
+def test_unchanged_na_and_new_exception_row():
+    old = report(na_row("4.10", "N/A", reason="No towing function"))
+    new = report(na_row("4.10", "N/A", reason="No towing function"),
+                 na_row("4.9.4", "EXCEPTION", exception="Site risk assessment"))
+    assert review(old, new) == [("4.9.4", None, "EXCEPTION", None, "Site risk assessment", "moved to EXCEPTION")]
