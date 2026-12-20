@@ -50,7 +50,7 @@ def test_comment_baseline_no_baseline(scenarios):
     c = render_comment(scenarios["baseline"].to_dict())
     ls = lines(c)
     assert ls[0] == "<!-- foretell -->"
-    assert ls[1] == "### ✅ No failing clauses"
+    assert ls[1] == "### ✅ No failing clauses · 15 clauses have no evidence yet"
     assert "no baseline from main yet" in ls[2]
     assert "15 GAP · 3 NEEDS_HARDWARE (needs hardware witness test)  " in ls
     assert ls[-1] == "_Pre-assessment evidence — not a certification._"
@@ -104,7 +104,7 @@ def test_comment_needs_review_shown_when_nothing_regressed(scenarios):
     d["baseline"] = {"found": True, "commit": "def4567"}
     d["needs_review"] = [ReviewItem("4.12", "4.12", "PASS", "N/A", None, "EMC handled by supplier", "moved to N/A").to_dict()]
     c = render_comment(d)
-    assert "### ✅ No failing clauses" in c
+    assert "### ✅ No failing clauses · 15 clauses have no evidence yet" in c
     assert '- 4.12 PASS → N/A (reason: "EMC handled by supplier") — needs safety review' in c
 
 
@@ -299,3 +299,50 @@ def test_report_keeps_full_failure_text_and_shows_fixes(scenarios):
     assert "a new field set needs ≥ 1.52 m" in html
     assert "<th>Field supports up to</th>" in html and "1.21 m/s</td>" in html
     assert "Foretell check failed:" in html and "Merge blocked" not in html
+
+
+
+# ---------------------------------------------------------------- headline when evidence is missing
+
+from foretell.report import headline, render_terminal  # noqa: E402
+
+
+def _summary_rows(statuses):
+    return [{"id": str(i), "is_subclause": False, "status": st} for i, st in enumerate(statuses)]
+
+
+def _d(statuses):
+    return {"clauses": _summary_rows(statuses), "regressed_count": 0, "exit_code": 0}
+
+
+def test_headline_all_applicable_clauses_gap_after_init():
+    assert headline(_d(["GAP"] * 24)) == "⚠️ No evidence yet for 24 clauses — add evidence in foretell.yaml"
+    # N/A and exceptions don't count as applicable evidence gaps
+    assert headline(_d(["GAP"] * 22 + ["N/A", "EXCEPTION"])) == \
+        "⚠️ No evidence yet for 22 clauses — add evidence in foretell.yaml"
+
+
+def test_headline_some_gaps_no_failures():
+    assert headline(_d(["PASS"] + ["GAP"] * 15)) == "✅ No failing clauses · 15 clauses have no evidence yet"
+    assert headline(_d(["PASS", "GAP"])) == "✅ No failing clauses · 1 clause has no evidence yet"
+    assert headline(_d(["PASS", "DOC", "N/A"])) == "✅ No failing clauses"
+
+
+def test_gap_headlines_in_all_outputs(scenarios, tmp_path):
+    from foretell.config import load_config
+    from foretell.engine import evaluate
+    from foretell.init import starter_config
+    from foretell.catalogue import load_catalogue
+    (tmp_path / "foretell.yaml").write_text(starter_config(load_catalogue()), encoding="utf-8")
+    fresh = evaluate(load_config(tmp_path / "foretell.yaml"), tmp_path, git={"commit": None, "branch": None}).to_dict()
+    want = "⚠️ No evidence yet for 24 clauses — add evidence in foretell.yaml"
+    assert fresh["exit_code"] == 0
+    assert f"### {want}" in render_comment(fresh)
+    assert render_terminal(fresh, quiet=True).startswith(f"foretell: {want} — exit 0")
+    assert f'<p class="verdict">{want}</p>' in render_html(fresh)
+
+    base = scenarios["baseline"].to_dict()
+    want = "✅ No failing clauses · 15 clauses have no evidence yet"
+    assert f"### {want}" in render_comment(base)
+    assert render_terminal(base, quiet=True).startswith(f"foretell: {want} — exit 0")
+    assert f'<p class="verdict">{want}</p>' in render_html(base)

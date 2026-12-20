@@ -42,6 +42,8 @@ def test_init_writes_valid_config_then_evaluate_runs(capsys, tmp_path):
     # No tests linked, no results: evaluate still works and everything is GAP.
     code, out, err = evaluate_in(capsys, tmp_path)
     assert code == 0, err
+    assert out.rstrip().endswith(
+        "foretell: ⚠️ No evidence yet for 24 clauses — add evidence in foretell.yaml — exit 0: no clause is FAIL (block_on is [fail])")
     report = json.loads((tmp_path / "foretell-report/report.json").read_text())
     assert report["summary"]["GAP"] == 24
     assert report["warnings"] == ['no test results found for results glob "build/test_results/**/*.xml"']

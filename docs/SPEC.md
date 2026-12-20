@@ -25,7 +25,7 @@ Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
 - **r4 (2026-12-20).** Annexes B–E added; exit code 2 for missing or unreadable test results; optional `v_min` and overlapping speed bands; the diff ignores run metadata; per-evidence results in report.json; deterministic ordering.
 - **r5 (2026-12-20).** "Needs review: applicability changed"; a listed document that is missing gives GAP; flaky-test note; step 3 report requirements (§4); demo gets document evidence for 4.7 and 4.12.
 - **r6 (2026-12-20).** Comment groups clauses with identical evidence changes; calculated fixes for `speed_field_bands`; runner prefixes stripped from failure lines in the comment; the headline says "Foretell check failed", not "merge blocked".
-- **r7 (2026-12-20).** CLI details: an error comment on exit 2 that replaces any stale results; `baseline update` writes only when results changed and records the commit and date; "vs baseline from main" wording; `--quiet` still prints the verdict; `init` lists what to fill in first.
+- **r7 (2026-12-20).** CLI details: an error comment on exit 2 that replaces any stale results; `baseline update` writes only when results changed and records the commit and date; "vs baseline from main" wording; `--quiet` still prints the verdict; `init` lists what to fill in first; GAP-aware headline.
 
 ---
 
@@ -317,7 +317,7 @@ jobs:
 
 - **One sticky PR comment,** updated in place rather than reposted. Find it by a hidden marker `<!-- foretell -->`.
 - **Comment content:**
-  - headline: "N clauses regressed" when there are regressions against main, otherwise "N clauses failing" or "No failing clauses". When the exit code is 1 it adds "· Foretell check failed", never "merge blocked": Foretell can't know whether branch protection makes the check required
+  - headline: "N clauses regressed" when there are regressions against main, otherwise "N clauses failing" or "No failing clauses". When the exit code is 1 it adds "· Foretell check failed", never "merge blocked": Foretell can't know whether branch protection makes the check required. With no failures, the headline never shows a bare green tick while clauses lack evidence: "✅ No failing clauses · 15 clauses have no evidence yet", or, when every applicable clause is GAP (e.g. straight after `init`), "⚠️ No evidence yet for 24 clauses — add evidence in foretell.yaml" (exit code stays 0). The same headline is used in the terminal, the comment and the HTML
   - changes since main: the status change plus the evidence that changed, e.g. `speed_field_bands: pass → fail (no protective field covers 1.2–1.3 m/s)`
   - failing clauses with the first failure line
   - the number of gaps

@@ -153,6 +153,7 @@ def html_view(d: dict, file_url_base: str | None = None) -> dict[str, Any]:
         "change_line": lambda ch: fmt.evidence_change_line(ch, short=False),
         "review_line": fmt.review_line,
         "status_change": fmt.status_change,
+        "headline": headline(d),
     }
 
 
@@ -220,7 +221,17 @@ def headline(d: dict) -> str:
     elif failing:
         text = f"❌ {fmt.plural(len(failing), 'clause')} failing"
     else:
-        text = "✅ No failing clauses"
+        # Don't show a bare green tick when clauses have no evidence (spec §4.4).
+        summary = [c for c in d["clauses"] if not c["is_subclause"]]
+        applicable = [c for c in summary if c["status"] not in ("N/A", "EXCEPTION")]
+        gaps = [c for c in applicable if c["status"] == "GAP"]
+        if applicable and len(gaps) == len(applicable):
+            text = f"⚠️ No evidence yet for {fmt.plural(len(gaps), 'clause')} — add evidence in foretell.yaml"
+        elif gaps:
+            has = "has" if len(gaps) == 1 else "have"
+            text = f"✅ No failing clauses · {fmt.plural(len(gaps), 'clause')} {has} no evidence yet"
+        else:
+            text = "✅ No failing clauses"
     if d["exit_code"] == 1:
         # Foretell can't tell whether branch protection makes this check required, so it never
         # claims the merge is blocked.
