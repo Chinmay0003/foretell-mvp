@@ -25,6 +25,7 @@ Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
 - **r4 (2026-12-20).** Annexes B–E added; exit code 2 for missing or unreadable test results; optional `v_min` and overlapping speed bands; the diff ignores run metadata; per-evidence results in report.json; deterministic ordering.
 - **r5 (2026-12-20).** "Needs review: applicability changed"; a listed document that is missing gives GAP; flaky-test note; step 3 report requirements (§4); demo gets document evidence for 4.7 and 4.12.
 - **r6 (2026-12-20).** Comment groups clauses with identical evidence changes; calculated fixes for `speed_field_bands`; runner prefixes stripped from failure lines in the comment; the headline says "Foretell check failed", not "merge blocked".
+- **r7 (2026-12-20).** CLI details: an error comment on exit 2 that replaces any stale results; `baseline update` writes only when results changed and records the commit and date; "vs baseline from main" wording; `--quiet` still prints the verdict; `init` lists what to fill in first.
 
 ---
 
@@ -329,15 +330,44 @@ jobs:
 ## 6. CLI
 
 ```
-foretell init                 # writes foretell.yaml template from the catalogue
+foretell init                 # writes a foretell.yaml template from the catalogue
 foretell evaluate             # steps in §3, writes foretell-report/
-foretell baseline update      # copy report.json -> .foretell/baseline.json
-foretell catalogue            # print clauses and routes
+foretell baseline update      # copies report.json to .foretell/baseline.json when results changed
+foretell catalogue            # prints clauses and routes
 ```
 
-Exit codes (shown in `--help`): 0 = no blocking clauses, 1 = a clause status is in `block_on`, 2 = evaluation error (invalid config, no test results found, or unreadable results file).
+Uses `argparse`. Dependencies: `pyyaml` and `jinja2`. Python 3.10+. `python -m foretell` also works.
 
-Use `argparse`. Dependencies: `pyyaml` and `jinja2`. Python 3.10+.
+**Exit codes** (shown in `--help`):
+- `0`: no clause status is in `block_on`.
+- `1`: a clause status is in `block_on`.
+- `2`: Foretell could not evaluate. Causes: invalid config, no test results found, an unreadable results file, a usage error, or any unexpected error. A crash never exits 1.
+
+**`foretell init [--config] [--model] [--type] [--force]`**
+- Writes a starter file that already validates: the robot block, results glob and `block_on`, plus every catalogue clause and an example of each evidence type, as comments.
+- Refuses to overwrite an existing file without `--force` (exit 2).
+- Ends by listing the three things to fill in first:
+  1. the robot block;
+  2. the results glob;
+  3. one clause with evidence. The suggested quick win is 4.3 with `max_param`.
+
+**`foretell evaluate [--config] [--out] [--baseline] [--csv-delimiter] [--report-url] [--file-url-base] [--quiet]`**
+- Paths in `foretell.yaml` are relative to its folder.
+- `--csv-delimiter` overrides `csv_delimiter`.
+- On GitHub Actions, file links and the report link are derived from `GITHUB_*` variables unless they are given explicitly.
+- It prints a summary ending in a one-line verdict with the exit reason, e.g. `foretell: ❌ 2 clauses regressed · Foretell check failed — exit 1: 4.2, 4.8 are FAIL, and block_on is [fail]`. `--quiet` prints only that line, so CI logs always show why it exited.
+- **On exit 2**, it removes any `report.json`, `report.csv` and `report.html` left by a previous run and writes only `comment.md`:
+  - a heading: `### ⚠️ Foretell could not evaluate — <reason naming the file, glob or config problem>`;
+  - for an invalid config, one line per validator error, each naming the field;
+  - a line `Check: <what to check>`, e.g. "did the test step run and write JUnit XML?";
+  - the disclaimer.
+
+  The PR gate posts this as the sticky comment, so a previous run's results are never left looking like results for this commit.
+
+**`foretell baseline update [--report] [--baseline] [--force]`**
+- Compares statuses, reasons and evidence outcomes with the existing baseline. If only run details changed (timestamp, commit, durations), it writes nothing and prints "Baseline unchanged".
+- Otherwise it writes the report plus a `baseline_record` holding the commit, branch and date of the run.
+- The comment says `vs baseline from main abc1234`, and the report header says "Baseline: results from main at abc1234 (last commit where results changed)", with the date.
 
 ## 7. Demo repo (`../foretell-demo-amr`)
 

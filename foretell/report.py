@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -162,60 +163,121 @@ def render_html(d: dict, file_url_base: str | None = None) -> str:
 # ---------------------------------------------------------------- comment.md
 
 
+@dataclass
+class RegressionGroup:
+    """Regressed clauses that share the same evidence changes (spec §4.4)."""
+    clauses: list[tuple[str, str, str]]  # (clause id, short topic, status change)
+    evidence_lines: list[str]
+    more_evidence: int
+    fixes: list[str]
+
+    def head(self, bold: bool) -> str:
+        b = (lambda x: f"**{x}**") if bold else (lambda x: x)
+        transitions = {t for _, _, t in self.clauses}
+        if len(transitions) == 1:
+            return " · ".join(f"{b(cid)} {topic}" for cid, topic, _ in self.clauses) + f": {transitions.pop()}"
+        return " · ".join(f"{b(cid)} {topic} ({t})" for cid, topic, t in self.clauses)
+
+
+def _fixes_for(row: dict | None, ev_key: str) -> list[str]:
+    for ev in (row or {}).get("evidence", []):
+        if ev["key"] == ev_key:
+            return list(ev["details"].get("fixes") or [])
+    return []
+
+
+def regression_groups(d: dict) -> list[RegressionGroup]:
+    rows = {c["id"]: c for c in d["clauses"]}
+    grouped: dict[tuple, list[dict]] = {}
+    for ch in d["changes"]:
+        if not ch["regression"]:
+            continue
+        ev_key = tuple((e["key"], e["before"], e["after"], e["message"]) for e in ch["evidence_changes"])
+        grouped.setdefault(ev_key or ("no-evidence-change", ch["clause"]), []).append(ch)
+    out = []
+    for chs in grouped.values():
+        evs = chs[0]["evidence_changes"]
+        fixes: list[str] = []
+        for ec in evs:
+            if ec["after"] == "fail":
+                for f in _fixes_for(rows.get(chs[0]["clause"]), ec["key"]):
+                    if f not in fixes:
+                        fixes.append(f)
+        out.append(RegressionGroup(
+            clauses=[(c["clause"], fmt.short_topic(rows.get(c["clause"], {}).get("topic", "")),
+                      fmt.status_change(c["before"], c["after"])) for c in chs],
+            evidence_lines=[fmt.evidence_change_line(ec) for ec in evs[:5]],
+            more_evidence=max(0, len(evs) - 5),
+            fixes=fixes))
+    return out
+
+
+def headline(d: dict) -> str:
+    failing = [c for c in d["clauses"] if not c["is_subclause"] and c["status"] == "FAIL"]
+    n_reg = d["regressed_count"]
+    if n_reg:
+        text = f"{'❌' if d['exit_code'] == 1 else '⚠️'} {fmt.plural(n_reg, 'clause')} regressed"
+    elif failing:
+        text = f"❌ {fmt.plural(len(failing), 'clause')} failing"
+    else:
+        text = "✅ No failing clauses"
+    if d["exit_code"] == 1:
+        # Foretell can't tell whether branch protection makes this check required, so it never
+        # claims the merge is blocked.
+        text += " · Foretell check failed"
+    return text
+
+
+def baseline_phrase(d: dict) -> str:
+    if not d["baseline"]["found"]:
+        return "no baseline from main yet, so changes are not shown"
+    sha = d["baseline"].get("commit")
+    return f"vs baseline from main `{fmt.short_sha(sha)}`" if sha else "vs baseline from main"
+
+
+def exit_reason(d: dict) -> str:
+    """One line that says why the run exited the way it did (spec: CI logs always show why)."""
+    blocking = {"fail": "FAIL", "gap": "GAP"}
+    statuses = [blocking[b] for b in d["block_on"]]
+    hits = [c["id"] for c in d["clauses"] if c["status"] in statuses]
+    if d["exit_code"] == 1:
+        shown = ", ".join(hits[:8]) + (f" and {len(hits) - 8} more" if len(hits) > 8 else "")
+        which = "/".join(sorted({c["status"] for c in d["clauses"] if c["id"] in hits}))
+        return f"exit 1: {shown} {'is' if len(hits) == 1 else 'are'} {which}, and block_on is [{', '.join(d['block_on'])}]"
+    return f"exit 0: no clause is {' or '.join(statuses)} (block_on is [{', '.join(d['block_on'])}])"
+
+
 def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
     counts = d["summary"]
-    rows = {c["id"]: c for c in d["clauses"]}
-    blocked = d["exit_code"] == 1
-    regressions = [ch for ch in d["changes"] if ch["regression"]]
-    regressed_parents = {ch["parent"] for ch in regressions}
-    n_reg = d["regressed_count"]
+    regressed_parents = {ch["parent"] for ch in d["changes"] if ch["regression"]}
     failing = [c for c in d["clauses"] if not c["is_subclause"] and c["status"] == "FAIL"]
     still_failing = [c for c in failing if c["id"] not in regressed_parents]
 
-    if n_reg:
-        headline = f"{'❌' if blocked else '⚠️'} {fmt.plural(n_reg, 'clause')} regressed"
-    elif failing:
-        headline = f"❌ {fmt.plural(len(failing), 'clause')} failing"
-    else:
-        headline = "✅ No failing clauses"
-    if blocked:
-        # Foretell can't tell whether branch protection makes this check required, so it doesn't
-        # claim the merge is blocked.
-        headline += " · Foretell check failed"
-
-    robot = d["robot"]
-    meta = f"{robot['model']} · {d['standard']['name']} · commit `{fmt.short_sha(d['run'].get('commit'))}`"
-    if d["baseline"]["found"]:
-        base_sha = d["baseline"].get("commit")
-        meta += f" vs main `{fmt.short_sha(base_sha)}`" if base_sha else " vs main"
-    else:
-        meta += " · no baseline from main yet, so changes are not shown"
-
-    lines = [COMMENT_MARKER, f"### {headline}", meta]
+    meta = (f"{d['robot']['model']} · {d['standard']['name']} · commit `{fmt.short_sha(d['run'].get('commit'))}`"
+            f" · {baseline_phrase(d)}")
+    lines = [COMMENT_MARKER, f"### {headline(d)}", meta]
 
     def section(title: str, items: list[str]) -> None:
         if not items:
             return
         lines.append("")
         lines.append(f"**{title}**")
-        shown = items[:cap]
-        lines.extend(shown)
+        lines.extend(items[:cap])
         if len(items) > cap:
             lines.append(f"- …and {len(items) - cap} more in the report")
 
-    # Group clauses that share the same evidence changes (spec §4.4); the report keeps them separate.
-    groups: dict[tuple, list[dict]] = {}
-    for ch in regressions:
-        ev_key = tuple((e["key"], e["before"], e["after"], e["message"]) for e in ch["evidence_changes"])
-        groups.setdefault(ev_key or ("no-evidence-change", ch["clause"]), []).append(ch)
+    groups = regression_groups(d)
     if groups:
         lines.append("")
         lines.append("**Regressed since main**")
-        group_list = list(groups.values())
-        for chs in group_list[:10]:
-            lines.extend(_regression_entry(chs, rows))
-        if len(group_list) > 10:
-            lines.append(f"- …and {len(group_list) - 10} more in the report")
+        for g in groups[:10]:
+            lines.append(f"- {g.head(bold=True)}")
+            lines.extend(f"  - {e}" for e in g.evidence_lines)
+            if g.more_evidence:
+                lines.append(f"  - …and {g.more_evidence} more evidence changes")
+            lines.extend(f"  - {f}" for f in g.fixes)
+        if len(groups) > 10:
+            lines.append(f"- …and {len(groups) - 10} more in the report")
 
     title_fail = "Still failing" if d["baseline"]["found"] else "Failing"
     section(title_fail, [f"- **{c['id']}** {c['topic']}: {fmt.first_failure(c)}" for c in still_failing])
@@ -231,35 +293,73 @@ def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
     return lines
 
 
-def _fixes_for(row: dict | None, ev_key: str) -> list[str]:
-    for ev in (row or {}).get("evidence", []):
-        if ev["key"] == ev_key:
-            return list(ev["details"].get("fixes") or [])
-    return []
+def render_error_comment(reason: str, hint: str | None, details: list[str] | None = None) -> str:
+    """Sticky comment for exit code 2. It replaces the previous run's results so they can't be
+    mistaken for results of this commit."""
+    lines = [COMMENT_MARKER, f"### ⚠️ Foretell could not evaluate — {reason}"]
+    for item in (details or [])[:10]:
+        lines.append(f"- {item}")
+    if details and len(details) > 10:
+        lines.append(f"- …and {len(details) - 10} more")
+    if hint:
+        lines.append("")
+        lines.append(f"Check: {hint}")
+    lines.append("")
+    lines.append(f"_{DISCLAIMER}_")
+    return "\n".join(lines) + "\n"
 
 
-def _regression_entry(chs: list[dict], rows: dict[str, dict]) -> list[str]:
-    transitions = {(c["before"], c["after"]) for c in chs}
-    if len(transitions) == 1:
-        names = " · ".join(f"**{c['clause']}** {fmt.short_topic(rows.get(c['clause'], {}).get('topic', ''))}" for c in chs)
-        out = [f"- {names}: {fmt.status_change(chs[0]['before'], chs[0]['after'])}"]
-    else:
-        out = ["- " + " · ".join(
-            f"**{c['clause']}** {fmt.short_topic(rows.get(c['clause'], {}).get('topic', ''))} "
-            f"({fmt.status_change(c['before'], c['after'])})" for c in chs)]
-    evs = chs[0]["evidence_changes"]
-    for ec in evs[:5]:
-        out.append(f"  - {fmt.evidence_change_line(ec)}")
-    if len(evs) > 5:
-        out.append(f"  - …and {len(evs) - 5} more evidence changes")
-    fixes: list[str] = []
-    for ec in evs:
-        if ec["after"] == "fail":
-            for f in _fixes_for(rows.get(chs[0]["clause"]), ec["key"]):
-                if f not in fixes:
-                    fixes.append(f)
-    out.extend(f"  - {f}" for f in fixes)
-    return out
+def write_error_outputs(out_dir: str | Path, reason: str, hint: str | None,
+                        details: list[str] | None = None) -> Path:
+    """On exit code 2: remove any previous report files and write only the error comment."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ("report.json", "report.csv", "report.html"):
+        (out / name).unlink(missing_ok=True)
+    path = out / "comment.md"
+    path.write_text(render_error_comment(reason, hint, details), encoding="utf-8")
+    return path
+
+
+def render_terminal(d: dict, paths: dict[str, Path] | None = None, quiet: bool = False) -> str:
+    verdict = f"foretell: {headline(d)} — {exit_reason(d)}"
+    if quiet:
+        return verdict + "\n"
+    c = d["summary"]
+    out = [
+        f"Foretell {d['foretell_version']} · {d['robot']['model']} · {d['standard']['name']}",
+        DISCLAIMER,
+        f"commit {fmt.short_sha(d['run'].get('commit'))}"
+        + (f" ({d['run']['branch']})" if d["run"].get("branch") else "")
+        + f" · {baseline_phrase(d).replace('`', '')}",
+        "",
+        " · ".join(f"{s} {c[s]}" for s in ("FAIL", "GAP", "NEEDS_HARDWARE", "DOC", "PASS", "EXCEPTION", "N/A")),
+    ]
+    groups = regression_groups(d)
+    if groups:
+        out += ["", f"Regressed since main ({fmt.plural(d['regressed_count'], 'clause')}):"]
+        for g in groups:
+            out.append(f"  {g.head(bold=False)}")
+            out.extend(f"    {e}" for e in g.evidence_lines)
+            if g.more_evidence:
+                out.append(f"    …and {g.more_evidence} more evidence changes")
+            out.extend(f"    {f}" for f in g.fixes)
+    regressed_parents = {ch["parent"] for ch in d["changes"] if ch["regression"]}
+    still = [r for r in d["clauses"] if not r["is_subclause"] and r["status"] == "FAIL" and r["id"] not in regressed_parents]
+    if still:
+        out += ["", "Still failing:" if d["baseline"]["found"] else "Failing:"]
+        out.extend(f"  {r['id']} {r['topic']}: {fmt.first_failure(r)}" for r in still)
+    if d.get("needs_review"):
+        out += ["", "Needs review: applicability changed:"]
+        out.extend(f"  {fmt.review_line(r)}" for r in d["needs_review"])
+    if d.get("warnings"):
+        out += ["", "Warnings:"]
+        out.extend(f"  {w}" for w in d["warnings"])
+    if paths:
+        others = ", ".join(p.name for k, p in paths.items() if k != "html")
+        out += ["", f"Report: {paths['html']} (also {others})"]
+    out += ["", verdict]
+    return "\n".join(out) + "\n"
 
 
 def render_comment(d: dict, report_url: str | None = None) -> str:

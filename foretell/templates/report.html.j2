@@ -23,6 +23,7 @@
   dl.facts { display: grid; grid-template-columns: max-content 1fr max-content 1fr; gap: 4px 16px; margin: 12px 0 0; }
   dl.facts dt { color: var(--muted); }
   dl.facts dd { margin: 0; }
+  .baseline-line { margin: 10px 0 0; }
   .exceptions { margin-top: 10px; padding: 8px 12px; background: var(--exc-bg); border-radius: 6px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
   .chip { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; min-width: 92px; }
@@ -112,8 +113,9 @@
     <dd>{% for mode, v in d.robot.documented_max_speed_mps.items() %}{{ mode }} {{ v|unit('m/s') }}{% if not loop.last %} · {% endif %}{% else %}—{% endfor %}{% if d.robot.source %} <span class="muted">— source: {{ d.robot.source }}</span>{% endif %}</dd>
     <dt>Date</dt><dd>{{ d.run.generated_at|date }}</dd>
     <dt>Safety scanners</dt><dd>{% for s in d.robot.safety_scanners %}{{ s }}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</dd>
-    <dt>Foretell</dt><dd>v{{ d.foretell_version }}{% if d.baseline.found %} · compared with main {{ d.baseline.commit|sha }}{% else %} · no baseline from main{% endif %}</dd>
+    <dt>Foretell</dt><dd>v{{ d.foretell_version }}</dd>
   </dl>
+  <p class="baseline-line">{% if d.baseline.found %}<b>Baseline:</b> results from main at <span class="mono">{{ d.baseline.commit|sha }}</span> (last commit where results changed){% if d.baseline.date %}, recorded {{ d.baseline.date|date }}{% endif %}.{% else %}<b>Baseline:</b> none yet from main, so changes are not shown.{% endif %}</p>
   {% if exceptions %}
   <div class="exceptions"><b>Declared with exceptions:</b>
     {% for cid, reason in exceptions %}{{ cid }} ({{ reason }}){% if not loop.last %}; {% endif %}{% endfor %}

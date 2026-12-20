@@ -171,7 +171,8 @@ class Report:
     commit: str | None = None
     branch: str | None = None
     baseline_found: bool = False
-    baseline_commit: str | None = None
+    baseline_commit: str | None = None  # main commit whose results the baseline holds
+    baseline_date: str | None = None
     changes: list[Change] = field(default_factory=list)
     needs_review: list[ReviewItem] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -213,7 +214,7 @@ class Report:
             "exit_code": self.exit_code,
             "summary": self.counts,
             "declared_exceptions": self.declared_exceptions,
-            "baseline": {"found": self.baseline_found, "commit": self.baseline_commit},
+            "baseline": {"found": self.baseline_found, "commit": self.baseline_commit, "date": self.baseline_date},
             "regressed_count": self.regressed_count,
             "changes": [c.to_dict() for c in self.changes],
             "needs_review": [r.to_dict() for r in self.needs_review],
@@ -444,7 +445,10 @@ def evaluate(config: ProjectConfig, root: str | Path, *, catalogue: Catalogue | 
                     branch=git.get("branch"), warnings=warnings)
     if baseline is not None:
         report.baseline_found = True
-        report.baseline_commit = (baseline.get("run") or {}).get("commit")
+        record = baseline.get("baseline_record") or {}
+        run_info = baseline.get("run") or {}
+        report.baseline_commit = record.get("commit") or run_info.get("commit")
+        report.baseline_date = record.get("date") or run_info.get("generated_at")
         report.changes = diff(baseline, report)
         report.needs_review = applicability_changes(baseline, report)
     return report
@@ -484,7 +488,7 @@ def load_baseline(path: str | Path) -> tuple[dict | None, str | None]:
     """Returns (baseline, warning). A missing or unreadable baseline never stops the evaluation."""
     path = Path(path)
     if not path.is_file():
-        return None, f"no baseline at {path}; changes since main are not shown"
+        return None, None  # first run: the report and comment say "no baseline from main yet"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -552,6 +556,14 @@ def applicability_changes(baseline: dict, report: Report) -> list[ReviewItem]:
         if why:
             items.append(ReviewItem(new.id, new.catalogue_id, before, new.status, old_reason, new_reason, why))
     return items
+
+
+def results_signature(d: dict) -> list:
+    """What the baseline diff looks at: statuses, reasons and evidence outcomes, not run metadata
+    (timestamp, commit, durations). Two reports with the same signature give no changes."""
+    return [(c["id"], c["status"], c.get("reason"), c.get("exception"),
+             sorted((e["key"], e["outcome"]) for e in c.get("evidence", [])))
+            for c in d.get("clauses", [])]
 
 
 # ---------------------------------------------------------------- git info

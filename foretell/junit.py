@@ -8,8 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+HINT_NO_RESULTS = "did the test step run and write JUnit XML?"
+HINT_UNREADABLE = "is the file complete? A test run that was stopped early can leave a truncated file."
+HINT_NOT_JUNIT = "check that the results globs in foretell.yaml only match JUnit XML files."
+
+
 class ResultsError(Exception):
     """Test results are missing or unreadable. The CLI maps this to exit code 2."""
+
+    def __init__(self, message: str, hint: str | None = None):
+        super().__init__(message)
+        self.hint = hint
 
 
 @dataclass(frozen=True)
@@ -52,11 +61,12 @@ def parse_file(path: str | Path, display_name: str | None = None) -> list[TestRe
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as e:
-        raise ResultsError(f"cannot read test results file {shown}: malformed or truncated XML ({e})") from None
+        raise ResultsError(f"cannot read test results file {shown}: malformed or truncated XML ({e})",
+                           HINT_UNREADABLE) from None
     except OSError as e:
-        raise ResultsError(f"cannot read test results file {shown}: {e}") from None
+        raise ResultsError(f"cannot read test results file {shown}: {e}", HINT_UNREADABLE) from None
     if root.tag not in ("testsuites", "testsuite"):
-        raise ResultsError(f"{shown} is not a JUnit XML file (root element <{root.tag}>)")
+        raise ResultsError(f"{shown} is not a JUnit XML file (root element <{root.tag}>)", HINT_NOT_JUNIT)
 
     results: list[TestResult] = []
     _walk(root, suite_name="", out=results, junit_file=shown)
@@ -129,7 +139,7 @@ def load_results(globs, root: str | Path, *, require: bool) -> tuple[list[TestRe
     for pattern in empty:
         msg = f'no test results found for results glob "{pattern}"'
         if require:
-            raise ResultsError(f"{msg}; did the test step run and write JUnit XML?")
+            raise ResultsError(msg, HINT_NO_RESULTS)
         warnings.append(msg)
     results: list[TestResult] = []
     for f in files:

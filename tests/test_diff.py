@@ -73,8 +73,7 @@ def test_regression_rules():
 
 
 def test_load_baseline(tmp_path):
-    missing, w = load_baseline(tmp_path / ".foretell/baseline.json")
-    assert missing is None and "no baseline" in w
+    assert load_baseline(tmp_path / ".foretell/baseline.json") == (None, None)  # first run: no warning
     p = tmp_path / "b.json"
     p.write_text("{not json")
     assert load_baseline(p)[0] is None and "unreadable" in load_baseline(p)[1]
