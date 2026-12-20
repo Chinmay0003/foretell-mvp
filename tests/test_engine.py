@@ -19,7 +19,7 @@ def test_baseline_at_1_0(tmp_path):
     assert r["4.2"].status == "NEEDS_HARDWARE"
     assert r["4.8"].status == "NEEDS_HARDWARE"
     assert r["4.3"].status == "PASS"
-    assert r["4.9"].status == "NEEDS_HARDWARE"            # marker-only clause
+    assert r["4.9"].status == "PASS"   # marker-only clause, trust=config (demo r9)
     assert r["4.10"].status == "N/A" and r["4.10"].reason == "No towing function"
     assert r["A"].status == "EXCEPTION"
     assert r["6"].status == "DOC"

@@ -299,9 +299,12 @@ def _comment_lines(d: dict, report_url: str | None, cap: int, context: str = "pr
     section("Needs review: applicability changed", [f"- {fmt.review_line(r)}" for r in d.get("needs_review", [])])
 
     lines.append("")
-    lines.append(f"{counts['GAP']} GAP · {counts['NEEDS_HARDWARE']} NEEDS_HARDWARE (needs hardware witness test)"
-                 + (f" · {fmt.plural(len(d['warnings']), 'warning')} in the report" if d.get("warnings") else "")
-                 + "  ")
+    tally = [f"{counts['GAP']} GAP"]
+    if counts["NEEDS_HARDWARE"]:  # a zero here reads as noise next to its explanation
+        tally.append(f"{counts['NEEDS_HARDWARE']} NEEDS_HARDWARE (needs hardware witness test)")
+    if d.get("warnings"):
+        tally.append(f"{fmt.plural(len(d['warnings']), 'warning')} in the report")
+    lines.append(" · ".join(tally) + "  ")
     link = f"[Full evidence report]({report_url})" if report_url else "Full evidence report: the `foretell-report` artifact of this run"
     lines.append(f"📄 {link} (HTML, CSV for Excel, JSON)  ")
     lines.append(f"_{DISCLAIMER}_")

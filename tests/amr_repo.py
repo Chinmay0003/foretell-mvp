@@ -98,7 +98,7 @@ def team_cases(max_vel_x):
     return [
         ("tests.test_braking", "test_stop_inside_field", braking[0], ["4.2", "4.8"], braking[1]),
         ("tests.test_fields", "test_front_field_width", "passed", [], ""),
-        ("tests.test_modes", "test_manual_speed_limit", "passed", ["4.9"], ""),
+        ("tests.test_modes", "test_manual_speed_limit", "passed", ["4.9;trust=config"], ""),
     ]
 
 
