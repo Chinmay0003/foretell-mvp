@@ -20,6 +20,20 @@ TRUST_LEVELS = ("sim_only", "analytic", "hardware_witnessed", "config")
 BLOCK_ON = ("fail", "gap")
 CONFIG_CHECKS = ("max_param", "speed_field_bands")
 ROBOT_REF_PREFIX = "robot."
+CSV_DELIMITERS = (",", ";")
+# Units inferred from the name of a referenced robot.* field. Unknown -> no unit, never a guess.
+_UNIT_SUFFIXES = (("_mps", "m/s"), ("_kg", "kg"), ("_m", "m"))
+
+
+def infer_unit(ref: str | None) -> str | None:
+    """'robot.documented_max_speed_mps.automatic' -> 'm/s'. The deepest segment with a known suffix wins."""
+    if not ref or not ref.startswith(ROBOT_REF_PREFIX):
+        return None
+    for part in reversed(ref[len(ROBOT_REF_PREFIX):].split(".")):
+        for suffix, unit in _UNIT_SUFFIXES:
+            if part.endswith(suffix):
+                return unit
+    return None
 
 
 class ConfigError(Exception):
@@ -61,6 +75,7 @@ class MaxParamCheck:
     max: float
     max_ref: str | None = None  # "robot.documented_max_speed_mps.automatic" if referenced
     source: str | None = None
+    unit: str | None = None  # explicit, or inferred from max_ref; None means show plain numbers
     trust: str = "config"
 
 
@@ -104,6 +119,7 @@ class ProjectConfig:
     results: tuple[str, ...]
     block_on: tuple[str, ...]
     clauses: dict[str, ClauseConfig]  # only clauses listed in foretell.yaml
+    csv_delimiter: str = ","
 
     @property
     def exceptions(self) -> list[str]:
@@ -214,7 +230,7 @@ class _Validator:
         if not isinstance(data, dict):
             self.err("", f"top level must be a mapping (standard, robot, results, block_on, clauses), got {_type_name(data)}")
             return None
-        self.keys("", data, ("standard", "robot", "results", "block_on", "clauses"),
+        self.keys("", data, ("standard", "robot", "results", "block_on", "csv_delimiter", "clauses"),
                   required=("standard", "robot", "results"))
 
         standard = data.get("standard")
@@ -232,6 +248,9 @@ class _Validator:
         robot = self.robot(robot_raw) if "robot" in data else None
         results = self.results(data.get("results")) if "results" in data else ()
         block_on = self.block_on(data.get("block_on", ["fail"]))
+        csv_delimiter = data.get("csv_delimiter", ",")
+        if csv_delimiter not in CSV_DELIMITERS:
+            self.err("csv_delimiter", f'expected "," or ";" (";" for Excel set to German or French), got {_fmt(csv_delimiter)}')
 
         clauses: dict[str, ClauseConfig] = {}
         raw_clauses = data.get("clauses", {})
@@ -249,7 +268,7 @@ class _Validator:
         if self.errors or robot is None or catalogue is None:
             return None
         return ProjectConfig(path=str(self.path), standard=catalogue.name, robot=robot,
-                             results=results, block_on=block_on, clauses=clauses)
+                             results=results, block_on=block_on, clauses=clauses, csv_delimiter=csv_delimiter)
 
     def results(self, x: Any) -> tuple[str, ...]:
         if not isinstance(x, list) or not x:
@@ -407,14 +426,15 @@ class _Validator:
 
         check = item["config_check"]
         if check == "max_param":
-            self.keys(where, item, ("config_check", "file", "key", "max", "source"), required=("file", "key", "max"))
+            self.keys(where, item, ("config_check", "file", "key", "max", "source", "unit"), required=("file", "key", "max"))
             file = self.string(f"{where}.file", item.get("file")) if "file" in item else None
             key = self.string(f"{where}.key", item.get("key")) if "key" in item else None
             limit, ref = self.number_or_ref(f"{where}.max", item.get("max"), robot) if "max" in item else (None, None)
             source = self._source(where, item, ref, robot)
+            unit = self.string(f"{where}.unit", item["unit"]) if "unit" in item else infer_unit(ref)
             if len(self.errors) > n:
                 return None
-            return MaxParamCheck(file=file, key=key, max=limit, max_ref=ref, source=source)
+            return MaxParamCheck(file=file, key=key, max=limit, max_ref=ref, source=source, unit=unit)
         if check == "speed_field_bands":
             self.keys(where, item, ("config_check", "file", "speed_limit", "source"), required=("file", "speed_limit"))
             file = self.string(f"{where}.file", item.get("file")) if "file" in item else None

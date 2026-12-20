@@ -68,12 +68,16 @@ def lookup_dotted(data: Any, key: str) -> tuple[Any, str | None]:
 # ---------------------------------------------------------------- max_param
 
 
+def with_unit(x: float, unit: str | None) -> str:
+    return f"{_g(x)} {unit}" if unit else _g(x)
+
+
 def run_max_param(check: MaxParamCheck, root: str | Path) -> CheckResult:
     root = Path(root)
     label = "documented max" if check.max_ref else "max"
-    src = f" ({check.source})" if check.source else ""
+    src = f" — source: {check.source}" if check.source else ""
     details: dict[str, Any] = {"file": check.file, "key": check.key, "value": None, "max": check.max,
-                               "max_ref": check.max_ref, "source": check.source}
+                               "max_ref": check.max_ref, "unit": check.unit, "source": check.source}
 
     data, error = _load_data_file(root, check.file)
     if error is None:
@@ -84,9 +88,10 @@ def run_max_param(check: MaxParamCheck, root: str | Path) -> CheckResult:
         return CheckResult("fail", error, details)
 
     details["value"] = value
+    v, m = with_unit(value, check.unit), with_unit(check.max, check.unit)
     if value <= check.max + EPS:
-        return CheckResult("pass", f"configured {_g(value)} within {label} {_g(check.max)}{src}", details)
-    return CheckResult("fail", f"configured {_g(value)} exceeds {label} {_g(check.max)}{src}", details)
+        return CheckResult("pass", f"configured {v} ≤ {label} {m}{src}", details)
+    return CheckResult("fail", f"configured {v} > {label} {m}{src}", details)
 
 
 # ---------------------------------------------------------------- speed_field_bands
@@ -223,7 +228,7 @@ def run_speed_field_bands(check: SpeedFieldBandsCheck, root: str | Path) -> Chec
             failures.append(
                 f"band {b.index} ({_g(b.v_min)}–{_g(b.v_max)} m/s): required stopping distance "
                 f"{b.required_m:.3f} m exceeds protective field {b.stop_field_m:g} m "
-                f"(margin {b.margin_m:.3f} m)")
+                f"— margin {b.margin_m:.3f} m")
     if failures:
         return CheckResult("fail", "; ".join(failures), details)
 
@@ -231,5 +236,5 @@ def run_speed_field_bands(check: SpeedFieldBandsCheck, root: str | Path) -> Chec
     return CheckResult(
         "pass",
         f"speed bands cover 0–{_g(check.speed_limit)} m/s; smallest margin {worst.margin_m:.3f} m "
-        f"(band {worst.index}, {_g(worst.v_max)} m/s). Analytic: confirm with a physical stopping test",
+        f"in band {worst.index} at {_g(worst.v_max)} m/s. Analytic: confirm with a physical stopping test",
         details)

@@ -355,3 +355,43 @@ def test_error_message_format(tmp_path, data):
     msg = str(exc.value)
     assert msg.startswith(f"{p}: 1 problem found")
     assert "\n  - block_on[0]: expected one of fail, gap, got \"oops\"" in msg
+
+
+# ------------------------------------------------------------ units and csv_delimiter
+
+from foretell.config import infer_unit  # noqa: E402
+
+
+@pytest.mark.parametrize("ref,unit", [
+    ("robot.documented_max_speed_mps.automatic", "m/s"),
+    ("robot.max_payload_kg", "kg"),
+    ("robot.mass_kg", "kg"),
+    ("robot.wheelbase_m", "m"),
+    ("robot.model", None),
+    (None, None),
+    ("1.2", None),
+])
+def test_infer_unit(ref, unit):
+    assert infer_unit(ref) == unit
+
+
+def test_max_param_unit_inferred_from_robot_reference(data):
+    assert parse_config(data).clauses["4.3"].evidence[0].unit == "m/s"
+
+
+def test_max_param_plain_number_has_no_unit(data):
+    data["clauses"]["4.3"]["evidence"][0]["max"] = 1.2
+    assert parse_config(data).clauses["4.3"].evidence[0].unit is None
+
+
+def test_max_param_explicit_unit_wins(data):
+    data["clauses"]["4.3"]["evidence"][0].update(max=0.5, unit="m/s²")
+    assert parse_config(data).clauses["4.3"].evidence[0].unit == "m/s²"
+
+
+def test_csv_delimiter(data):
+    assert parse_config(data).csv_delimiter == ","
+    data["csv_delimiter"] = ";"
+    assert parse_config(data).csv_delimiter == ";"
+    data["csv_delimiter"] = "|"
+    one_error(data, "csv_delimiter", 'expected "," or ";"')

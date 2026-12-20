@@ -41,7 +41,15 @@ FOREST = textwrap.dedent("""\
           - config_check: speed_field_bands
             file: config/safety_fields.yaml
             speed_limit: robot.documented_max_speed_mps.automatic
+      "4.7":
+        evidence:
+          - document: docs/stability_test_report.md
+            section: "2 Tilt table results"
       "4.10": {{applies: false, reason: "No towing function"}}
+      "4.12":
+        evidence:
+          - document: docs/emc_report.md
+            section: "Immunity summary"
       "6":
         evidence:
           - document: docs/technical_file.md
@@ -102,6 +110,8 @@ def make_repo(root: Path, *, max_vel_x=1.0, doc_max=1.2, block_on="fail", cases=
         f"controller_server:\n  ros__parameters:\n    FollowPath:\n      max_vel_x: {max_vel_x}\n", encoding="utf-8")
     (root / "config/safety_fields.yaml").write_text(FIELDS, encoding="utf-8")
     (root / "docs/technical_file.md").write_text("# TF-02\n## 3.1 Speeds\n", encoding="utf-8")
+    (root / "docs/stability_test_report.md").write_text("# Stability test report\n", encoding="utf-8")
+    (root / "docs/emc_report.md").write_text("# EMC report\n", encoding="utf-8")
     if write_results:
         res = root / "build/test_results"
         res.mkdir(parents=True, exist_ok=True)

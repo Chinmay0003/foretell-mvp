@@ -69,7 +69,7 @@ def test_demo_pr2_config_drift_isolated_to_4_3(tmp_path):
     report = run(make_repo(tmp_path / "pr", max_vel_x=1.22), baseline=base)
     r = rows(report)
     assert r["4.3"].status == "FAIL"
-    assert r["4.3"].evidence[0].message == "configured 1.22 exceeds documented max 1.2 (Technical file TF-02 §3.1)"
+    assert r["4.3"].evidence[0].message == "configured 1.22 m/s > documented max 1.2 m/s — source: Technical file TF-02 §3.1"
     assert r["4.2"].status == "NEEDS_HARDWARE" and r["4.8"].status == "NEEDS_HARDWARE"
     assert [(c.clause_id, c.before, c.after) for c in report.changes] == [("4.3", "PASS", "FAIL")]
     assert report.regressed_count == 1 and report.exit_code == 1

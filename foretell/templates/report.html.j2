@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foretell evidence report · {{ d.robot.model }} · {{ d.standard.name }}</title>
+<style>
+  :root {
+    --ink: #1d2330; --muted: #5b6475; --line: #dde1e8; --bg: #ffffff; --soft: #f5f7fa;
+    --fail: #b42318; --fail-bg: #fdecea; --pass: #1f7a3d; --pass-bg: #e7f5ec;
+    --nh: #9a5b00; --nh-bg: #fff4e0; --doc: #2e5a88; --doc-bg: #e8f0f9;
+    --gap: #5b6475; --gap-bg: #f0f2f5; --exc: #6b3fa0; --exc-bg: #f2ecfa; --na: #7a8292; --na-bg: #f5f6f8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 28px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 14px; margin: 14px 0 6px; }
+  .banner { background: #fff8db; border: 1px solid #e8d48a; color: #5a4a00; padding: 9px 14px; border-radius: 6px; font-weight: 600; margin-bottom: 18px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  dl.facts { display: grid; grid-template-columns: max-content 1fr max-content 1fr; gap: 4px 16px; margin: 12px 0 0; }
+  dl.facts dt { color: var(--muted); }
+  dl.facts dd { margin: 0; }
+  .exceptions { margin-top: 10px; padding: 8px 12px; background: var(--exc-bg); border-radius: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+  .chip { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; min-width: 92px; }
+  .chip b { display: block; font-size: 20px; }
+  .st { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 700; letter-spacing: .2px; white-space: nowrap; }
+  .st-FAIL { color: var(--fail); background: var(--fail-bg); }
+  .st-PASS { color: var(--pass); background: var(--pass-bg); }
+  .st-NEEDS_HARDWARE { color: var(--nh); background: var(--nh-bg); }
+  .st-DOC { color: var(--doc); background: var(--doc-bg); }
+  .st-GAP { color: var(--gap); background: var(--gap-bg); }
+  .st-EXCEPTION { color: var(--exc); background: var(--exc-bg); }
+  .st-NA { color: var(--na); background: var(--na-bg); }
+  .oc { font-weight: 700; }
+  .oc-fail { color: var(--fail); } .oc-pass { color: var(--pass); } .oc-skipped, .oc-no_match, .oc-missing { color: var(--gap); } .oc-listed { color: var(--doc); }
+  .box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 0 0 10px; }
+  .box.regress { border-color: #f0b4ae; background: #fffafa; }
+  .box.review { border-color: #e8d48a; background: #fffdf3; }
+  .box ul { margin: 6px 0 0; padding-left: 20px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--soft); }
+  table.clauses tr.row { cursor: pointer; }
+  table.clauses tr.row:hover td { background: #fafbfc; }
+  table.clauses tr.row:focus-visible { outline: 2px solid #4a7bd0; outline-offset: -2px; }
+  tr.row.is-gap td { color: var(--muted); }
+  tr.row.sub td:first-child { padding-left: 26px; }
+  td.toggle { width: 18px; color: var(--muted); }
+  tr.row[aria-expanded="true"] td.toggle span { display: inline-block; transform: rotate(90deg); }
+  tr.detail { display: none; }
+  tr.detail.open { display: table-row; }
+  tr.detail > td { background: var(--soft); padding: 10px 14px 14px 34px; }
+  .ev { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .ev-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+  .ev-head .name { font-weight: 600; word-break: break-all; }
+  .kv { color: var(--muted); font-size: 12.5px; }
+  .note { color: var(--nh); font-size: 12.5px; }
+  .note.flaky { color: var(--fail); font-weight: 600; }
+  pre.failure { white-space: pre-wrap; word-break: break-word; background: #fbf1f0; border-radius: 4px; padding: 6px 8px; margin: 6px 0 0; max-height: 22em; overflow: auto; }
+  table.bands { width: auto; margin-top: 6px; }
+  table.bands td, table.bands th { padding: 4px 10px; font-size: 12.5px; }
+  table.bands td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  table.bands tr.tightest td { background: #fff4e0; font-weight: 600; }
+  table.bands tr.bad td { background: var(--fail-bg); color: var(--fail); font-weight: 600; }
+  .legend { margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+  .legend dt { display: inline; font-weight: 600; color: var(--ink); }
+  .legend dd { display: inline; margin: 0 0 0 4px; }
+  .legend div { margin: 2px 0; }
+  .todo { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+  .todo ul { margin: 4px 0 0; padding-left: 18px; }
+  .controls { float: right; font-size: 12.5px; }
+  .controls button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+  footer { margin-top: 32px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+  a { color: #2856a3; }
+  @media print {
+    @page { margin: 14mm 12mm; }
+    body { font-size: 10.5pt; }
+    main { max-width: none; padding: 0; }
+    .controls, td.toggle span { display: none; }
+    tr.detail { display: table-row !important; }
+    tr.row, tr.detail, .ev, .box { break-inside: avoid; page-break-inside: avoid; }
+    h2 { break-after: avoid; page-break-after: avoid; }
+    pre.failure { max-height: none; overflow: visible; }
+    .chip { min-width: 0; padding: 4px 9px; }
+    .chip b { font-size: 15px; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+{% macro status(s) %}<span class="st st-{{ 'NA' if s == 'N/A' else s }}">{{ s or '—' }}</span>{% endmacro %}
+{% macro filelink(path, line=None) %}{% if path %}{% if file_url_base %}<a class="mono" href="{{ file_url_base }}/{{ path }}{% if line %}#L{{ line }}{% endif %}">{{ path }}{% if line %}:{{ line }}{% endif %}</a>{% else %}<span class="mono">{{ path }}{% if line %}:{{ line }}{% endif %}</span>{% endif %}{% endif %}{% endmacro %}
+
+<div class="banner">{{ disclaimer }}</div>
+
+<header>
+  <h1>{{ d.robot.model }} <span class="muted">· evidence against {{ d.standard.name }}</span></h1>
+  <dl class="facts">
+    <dt>Robot type</dt><dd>{{ robot_type }}</dd>
+    <dt>Standard</dt><dd>{{ d.standard.name }}</dd>
+    <dt>Payload</dt><dd>{% if d.robot.max_payload_kg %}{{ d.robot.max_payload_kg|unit('kg') }} max{% else %}—{% endif %}{% if d.robot.mass_kg %} · robot mass {{ d.robot.mass_kg|unit('kg') }}{% endif %}</dd>
+    <dt>Commit</dt><dd class="mono">{{ d.run.commit|sha }}{% if d.run.branch %} · {{ d.run.branch }}{% endif %}</dd>
+    <dt>Documented max speed</dt>
+    <dd>{% for mode, v in d.robot.documented_max_speed_mps.items() %}{{ mode }} {{ v|unit('m/s') }}{% if not loop.last %} · {% endif %}{% else %}—{% endfor %}{% if d.robot.source %} <span class="muted">— source: {{ d.robot.source }}</span>{% endif %}</dd>
+    <dt>Date</dt><dd>{{ d.run.generated_at|date }}</dd>
+    <dt>Safety scanners</dt><dd>{% for s in d.robot.safety_scanners %}{{ s }}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</dd>
+    <dt>Foretell</dt><dd>v{{ d.foretell_version }}{% if d.baseline.found %} · compared with main {{ d.baseline.commit|sha }}{% else %} · no baseline from main{% endif %}</dd>
+  </dl>
+  {% if exceptions %}
+  <div class="exceptions"><b>Declared with exceptions:</b>
+    {% for cid, reason in exceptions %}{{ cid }} ({{ reason }}){% if not loop.last %}; {% endif %}{% endfor %}
+  </div>
+  {% endif %}
+</header>
+
+<section>
+  <h2>Summary</h2>
+  <div class="chips">
+    {% for s in status_order %}
+    <div class="chip">{{ status(s) }}<b>{{ d.summary[s] }}</b></div>
+    {% endfor %}
+  </div>
+  <p class="muted">{{ d.summary.values()|sum }} clauses in {{ d.standard.name }}. Counts are per clause, with sub-clauses rolled up into their parent.
+  {% if d.exit_code == 1 %}<b style="color:var(--fail)">Merge blocked:</b> a clause status is in block_on ({{ d.block_on|join(', ') }}).{% endif %}</p>
+</section>
+
+<section>
+  <h2>Regressed since main{% if d.baseline.found %} ({{ d.regressed_count }}){% endif %}</h2>
+  {% if not d.baseline.found %}
+  <p class="muted">No baseline from main yet, so changes are not shown.</p>
+  {% elif not regressions %}
+  <p class="muted">No clause regressed since main.</p>
+  {% else %}
+  {% for ch in regressions %}
+  <div class="box regress">
+    <b>{{ ch.clause }}</b> {{ topics.get(ch.clause, '') }}: {{ status(ch.before) }} → {{ status(ch.after) }}
+    {% if ch.evidence_changes %}<ul>{% for ec in ch.evidence_changes %}<li>{{ change_line(ec) }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
+  {% if other_changes %}
+  <h3>Other changes since main</h3>
+  <ul>{% for ch in other_changes %}<li><b>{{ ch.clause }}</b> {{ topics.get(ch.clause, '') }}: {{ status_change(ch.before, ch.after) }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Needs review: applicability changed ({{ d.needs_review|length }})</h2>
+  {% if d.needs_review %}
+  <div class="box review"><ul>{% for r in d.needs_review %}<li>{{ review_line(r) }}</li>{% endfor %}</ul></div>
+  {% elif d.baseline.found %}
+  <p class="muted">No clause moved to N/A or EXCEPTION, and no reason text changed.</p>
+  {% else %}
+  <p class="muted">Not available without a baseline from main.</p>
+  {% endif %}
+</section>
+
+{% if d.warnings %}
+<section>
+  <h2>Warnings ({{ d.warnings|length }})</h2>
+  <ul>{% for w in d.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<section>
+  <h2>Clauses
+    <span class="controls"><button type="button" id="expand-all">Expand all</button> <button type="button" id="collapse-all">Collapse all</button></span>
+  </h2>
+  <table class="clauses">
+    <thead><tr><th></th><th>Clause</th><th>Topic</th><th>Route</th><th>Status</th><th>Evidence</th><th>Lowest trust</th></tr></thead>
+    <tbody>
+    {% for c in d.clauses %}
+      <tr class="row{% if c.is_subclause %} sub{% endif %}{% if c.status == 'GAP' %} is-gap{% endif %}" id="row-{{ c.id }}" tabindex="0" aria-expanded="false" aria-controls="detail-{{ c.id }}" data-clause="{{ c.id }}">
+        <td class="toggle"><span>▸</span></td>
+        <td><b>{{ c.id }}</b></td>
+        <td>{{ c.topic }}{% if c.is_subclause %} <span class="muted">(sub-clause)</span>{% endif %}</td>
+        <td>{{ c.route }}</td>
+        <td>{{ status(c.status) }}{% if c.own_status and c.own_status != c.status %} <span class="muted kv">own: {{ c.own_status }}</span>{% endif %}</td>
+        <td>{% if c.status == 'GAP' %}No evidence yet{% elif c.status in ('N/A', 'EXCEPTION') and not c.evidence_count %}—{% else %}{{ c.evidence_count }}{% endif %}</td>
+        <td>{{ c.lowest_trust or '—' }}</td>
+      </tr>
+      <tr class="detail" id="detail-{{ c.id }}">
+        <td colspan="7">
+          {% if c.reason %}<div><b>N/A:</b> {{ c.reason }}</div>{% endif %}
+          {% if c.exception %}<div><b>Declared exception:</b> {{ c.exception }}</div>{% endif %}
+          {% for n in c.notes %}<div class="note">{{ n }}</div>{% endfor %}
+          {% if not c.evidence and not c.reason and not c.exception and not c.notes %}<div class="muted">No evidence linked.</div>{% endif %}
+          {% for ev in c.evidence %}
+          <div class="ev">
+            <div class="ev-head">
+              <span class="name">{{ ev.name }}</span>
+              <span class="oc oc-{{ ev.outcome }}">{{ ev.outcome }}</span>
+              <span class="kv">{% if ev.kind != ev.name %}{{ ev.kind }} · {% endif %}{% if ev.trust %}trust: {{ ev.trust }}{% endif %}{% if ev.kind == 'test' %} · linked by {{ ev.linked_by }}{% endif %}</span>
+            </div>
+            {% for n in ev.notes %}<div class="note{% if n.startswith('flaky') %} flaky{% endif %}">{{ n }}</div>{% endfor %}
+            {% if ev.kind == 'test' %}
+              {% if ev.outcome != 'no_match' %}
+              <div class="kv">duration {{ ev.details.duration_s|seconds }}{% if ev.details.file %} · {{ filelink(ev.details.file, ev.details.line) }}{% endif %} · results file <span class="mono">{{ ev.details.junit_file }}</span>{% if ev.details.pattern %} · pattern <span class="mono">{{ ev.details.pattern }}</span>{% endif %}</div>
+              {% endif %}
+              {% if ev.message %}<div>{{ ev.message }}</div>{% endif %}
+              {% if ev.details.failure %}<pre class="failure mono">{{ ev.details.failure.splitlines()[:20]|join('\n') }}</pre>{% endif %}
+            {% elif ev.kind == 'max_param' %}
+              <div>{{ ev.message }}</div>
+              <div class="kv">{{ filelink(ev.details.file) }} · key <span class="mono">{{ ev.details.key }}</span>{% if ev.details.max_ref %} · limit from <span class="mono">{{ ev.details.max_ref }}</span>{% endif %}</div>
+            {% elif ev.kind == 'speed_field_bands' %}
+              <div>{{ ev.message }}</div>
+              <div class="kv">{{ filelink(ev.details.file) }} · speed limit {{ ev.details.speed_limit|unit('m/s') }}{% if ev.details.speed_limit_ref %} from <span class="mono">{{ ev.details.speed_limit_ref }}</span>{% endif %}{% if ev.source %} — source: {{ ev.source }}{% endif %}</div>
+              {% if ev.details.bands %}
+              <div class="kv">response time {{ ev.details.response_time_s|seconds }} · brake engage {{ ev.details.brake_engage_s|seconds }} · deceleration at max payload {{ ev.details.decel_at_max_payload_mps2|unit('m/s²') }} · tolerance {{ ev.details.tolerance_m|unit('m') }}</div>
+              {% set tb = tightest.get(ev.key ~ '@' ~ c.id) %}
+              <table class="bands">
+                <thead><tr><th>Speed band</th><th>Speed range</th><th>Protective field</th><th>Required stopping distance</th><th>Margin</th><th>OK</th></tr></thead>
+                <tbody>
+                {% for b in ev.details.bands %}
+                <tr class="{% if not b.ok %}bad{% elif b.band == tb %}tightest{% endif %}">
+                  <td>{{ b.band }}{% if b.band == tb %} · tightest{% endif %}</td>
+                  <td>{{ b.v_min|num }}–{{ b.v_max|unit('m/s') }}</td>
+                  <td class="n">{{ b.stop_field_m|metres(2) }}</td>
+                  <td class="n">{{ b.required_m|metres }}</td>
+                  <td class="n">{{ b.margin_m|metres }}</td>
+                  <td>{{ 'yes' if b.ok else 'NO' }}</td>
+                </tr>
+                {% endfor %}
+                {% for g in ev.details.gaps %}
+                <tr class="bad gap">
+                  <td>none</td>
+                  <td>{{ g['from']|num }}–{{ g['to']|unit('m/s') }}</td>
+                  <td colspan="3">no protective field covers this speed range</td>
+                  <td>NO</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+              </table>
+              {% endif %}
+            {% elif ev.kind == 'document' %}
+              <div>{{ filelink(ev.details.path) }}{% if ev.details.section %} · section {{ ev.details.section }}{% endif %}</div>
+              <div class="kv">{{ ev.message }}</div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <dl class="legend">
+    <div><b>Trust levels, lowest to highest.</b></div>
+    {% for name, text in trust_legend %}<div><dt>{{ name }}</dt><dd>{{ text }}</dd></div>{% endfor %}
+  </dl>
+</section>
+
+<section>
+  <h2>No evidence yet ({{ gap_total }})</h2>
+  {% if gap_total %}
+  <p class="muted">Clauses that apply but have no evidence yet, grouped by how evidence is normally produced.</p>
+  <div class="todo">
+    {% for route, items in gaps_by_route %}
+    <div class="box">
+      <b>{{ route }} ({{ items|length }})</b>
+      <ul>{% for c in items %}<li><a href="#row-{{ c.id }}">{{ c.id }}</a> {{ c.topic }}{% for n in c.notes if n != 'no evidence linked' %}<br><span class="note">{{ n }}</span>{% endfor %}</li>{% endfor %}</ul>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">Every applicable clause has evidence.</p>
+  {% endif %}
+</section>
+
+<footer>
+  {{ disclaimer }} Generated by Foretell v{{ d.foretell_version }} on {{ d.run.generated_at|date }}. Clause numbers and short topics only; no text from the standard is reproduced.
+</footer>
+</main>
+<script>
+(function () {
+  function setOpen(row, open) {
+    var detail = document.getElementById(row.getAttribute('aria-controls'));
+    row.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (detail) detail.classList.toggle('open', open);
+  }
+  var rows = document.querySelectorAll('tr.row');
+  rows.forEach(function (row) {
+    row.addEventListener('click', function () { setOpen(row, row.getAttribute('aria-expanded') !== 'true'); });
+    row.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); }
+    });
+  });
+  document.getElementById('expand-all').onclick = function () { rows.forEach(function (r) { setOpen(r, true); }); };
+  document.getElementById('collapse-all').onclick = function () { rows.forEach(function (r) { setOpen(r, false); }); };
+  function openHash() {
+    var row = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (row && row.classList.contains('row')) setOpen(row, true);
+  }
+  window.addEventListener('hashchange', openHash);
+  openHash();
+})();
+</script>
+</body>
+</html>

@@ -135,6 +135,8 @@ It describes the robot the way its spec sheet does, and the report header shows 
 - Optional fields: `mass_kg`, `max_payload_kg` (positive numbers); `documented_max_speed_mps` (a mapping from mode name to a positive number, normally `automatic` and `manual`); `source` (string); `safety_scanners` (a list of strings).
 - **References.** Wherever a number is expected in a config check (`max`, `speed_limit`), a string `robot.<dotted.path>` is resolved against this block when the config loads. If it doesn't resolve to a number, that is a validation error. The documented speed therefore lives in one place.
 - When `max` references `robot.*` and the check has no `source`, its source defaults to `robot.source`.
+- **Units.** `max_param` takes an optional `unit:`. Without one, the unit is inferred from a referenced `robot.*` field name (`*_mps` → m/s, `*_kg` → kg, `*_m` → m). If no unit is known, plain numbers are shown, never a guessed unit.
+- `csv_delimiter: ","` (default) or `";"`, for teams whose certifier uses Excel set to German or French.
 
 ### 2.2 Evidence items
 
@@ -272,7 +274,7 @@ One self-contained file: light theme, no external requests, works offline and pr
 
 ### 4.2 `report.csv`
 
-One row per evidence item: clause, topic, status, evidence type, name, result, trust, source. Clauses with no evidence get one row with an empty evidence type, so every clause is present. UTF-8 with BOM so Excel opens it correctly, ISO 8601 dates, and no merged or summary rows, so it filters cleanly. Certifiers work in Excel.
+One row per evidence item. Columns: `clause, parent, topic, route, status, evidence_type, name, result, trust, source, detail, notes, duration_s, commit, report_date, disclaimer`. The last column repeats "Pre-assessment evidence — not a certification." on every row, so the wording travels with a CSV that is shared on its own. Clauses with no evidence get one row with an empty evidence type, so every clause is present. UTF-8 with BOM so Excel opens it correctly, ISO 8601 dates, and no merged or summary rows, so it filters cleanly. Certifiers work in Excel.
 
 ### 4.3 `report.json`
 
@@ -385,3 +387,4 @@ Say clearly in the README that the braking test is an illustrative stand-in, not
 
 ## Open questions for later versions
 1. **Stale hardware evidence.** `hardware_witnessed` evidence should record the config it was tested at (speed, payload, field set). When the config moves past that, the evidence becomes stale and the clause drops back to NEEDS_HARDWARE. This answers "does this change need a new physical test?". Not in v0.1.
+2. **.xlsx export.** An optional export through an `openpyxl` extra would avoid CSV delimiter issues entirely. Until then, `csv_delimiter: ";"` in `foretell.yaml` or `--csv-delimiter` serves Excel set to German or French.

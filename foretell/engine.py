@@ -35,6 +35,8 @@ ROLLUP_ORDER = (FAIL, GAP, NEEDS_HARDWARE, DOC, PASS, EXCEPTION, NA)
 # For regressions, PASS / EXCEPTION / N/A are equally "fine": moving between them is not a regression.
 _REGRESSION_RANK = {FAIL: 4, GAP: 3, NEEDS_HARDWARE: 2, DOC: 1, PASS: 0, EXCEPTION: 0, NA: 0}
 BLOCK_STATUS = {"fail": FAIL, "gap": GAP}
+# Lowest to highest (spec §4.1).
+TRUST_ORDER = ("analytic", "sim_only", "config", "hardware_witnessed")
 
 NOTE_NEEDS_HARDWARE = "needs hardware witness test"
 NOTE_NO_MATCH = "pattern matched no tests"
@@ -93,6 +95,15 @@ class ClauseResult:
         return sorted({e.trust for e in self.evidence if e.trust})
 
     @property
+    def lowest_trust(self) -> str | None:
+        """Lowest trust among the evidence present; "document" when only documents; None when nothing."""
+        present = [e for e in self.evidence if e.outcome not in ("no_match", "missing")]
+        trusts = [e.trust for e in present if e.trust]
+        if trusts:
+            return min(trusts, key=TRUST_ORDER.index)
+        return "document" if any(e.kind == "document" for e in present) else None
+
+    @property
     def evidence_count(self) -> int:
         return sum(1 for e in self.evidence if e.outcome not in ("no_match", "missing"))
 
@@ -101,7 +112,7 @@ class ClauseResult:
                 "topic": self.topic, "route": self.route, "status": self.status,
                 "own_status": self.own_status, "applies": self.applies, "reason": self.reason,
                 "exception": self.exception, "notes": self.notes, "evidence_count": self.evidence_count,
-                "trust_levels": self.trust_levels, "evidence": [e.to_dict() for e in self.evidence]}
+                "trust_levels": self.trust_levels, "lowest_trust": self.lowest_trust, "evidence": [e.to_dict() for e in self.evidence]}
 
 
 @dataclass

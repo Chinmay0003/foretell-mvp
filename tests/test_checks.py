@@ -27,7 +27,7 @@ TF = "Technical file TF-02 §3.1"
 
 
 def mp(max_=1.2, file="config/nav2_params.yaml", key=KEY):
-    return MaxParamCheck(file=file, key=key, max=max_, max_ref=REF, source=TF)
+    return MaxParamCheck(file=file, key=key, max=max_, max_ref=REF, source=TF, unit="m/s")
 
 
 def sfb(limit=1.2):
@@ -53,7 +53,7 @@ def test_max_param_passes_at_or_below_documented(repo, v):
     root = repo("config/nav2_params.yaml", NAV2.format(v=v))
     r = run_max_param(mp(), root)
     assert r.outcome == "pass"
-    assert r.message == f"configured {v:g} within documented max 1.2 ({TF})"
+    assert r.message == f"configured {v:g} m/s ≤ documented max 1.2 m/s — source: {TF}"
     assert r.details["value"] == v and r.details["max"] == 1.2
 
 
@@ -61,13 +61,14 @@ def test_max_param_demo_pr2_drift(repo):
     root = repo("config/nav2_params.yaml", NAV2.format(v=1.22))
     r = run_max_param(mp(), root)
     assert r.outcome == "fail"
-    assert r.message == "configured 1.22 exceeds documented max 1.2 (Technical file TF-02 §3.1)"
+    assert r.message == "configured 1.22 m/s > documented max 1.2 m/s — source: Technical file TF-02 §3.1"
+    assert "))" not in r.message
 
 
 def test_max_param_plain_number_label(repo):
     root = repo("config/nav2_params.yaml", NAV2.format(v=2))
     r = run_max_param(MaxParamCheck(file="config/nav2_params.yaml", key=KEY, max=1.5), root)
-    assert r.message == "configured 2 exceeds max 1.5"
+    assert r.message == "configured 2 > max 1.5"  # no unit known: plain numbers, never a wrong unit
 
 
 def test_max_param_json_and_list_index(repo):
@@ -116,7 +117,7 @@ def test_bands_pass_at_documented_max(repo):
     root = repo("config/safety_fields.yaml", FIELDS)
     r = run_speed_field_bands(sfb(1.2), root)
     assert r.outcome == "pass"
-    assert r.message == ("speed bands cover 0–1.2 m/s; smallest margin 0.031 m (band 3, 1.2 m/s). "
+    assert r.message == ("speed bands cover 0–1.2 m/s; smallest margin 0.031 m in band 3 at 1.2 m/s. "
                          "Analytic: confirm with a physical stopping test")
     bands = r.details["bands"]
     assert [b["band"] for b in bands] == [1, 2, 3]
@@ -139,7 +140,7 @@ def test_band_too_small_names_band(repo):
     r = run_speed_field_bands(sfb(1.2), root)
     assert r.outcome == "fail"
     assert r.message == ("band 3 (0.8–1.2 m/s): required stopping distance 1.319 m exceeds "
-                         "protective field 1.25 m (margin -0.069 m)")
+                         "protective field 1.25 m — margin -0.069 m")
     assert [b["ok"] for b in r.details["bands"]] == [True, True, False]
 
 
