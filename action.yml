@@ -1,0 +1,175 @@
+name: Foretell
+description: >-
+  Maps an AMR team's existing test results and config checks to ISO 3691-4 clauses, posts one sticky
+  PR comment and an evidence report, and fails the check when a clause status is in block_on.
+  Pre-assessment evidence — not a certification.
+author: Foretell
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  mode:
+    description: "pr: gate a pull request. main: evaluate main and update the baseline branch."
+    default: pr
+  config:
+    description: Path to foretell.yaml.
+    default: foretell.yaml
+  results-command:
+    description: >-
+      Optional test command that writes JUnit XML. Runs after Foretell is installed, so the
+      @pytest.mark.clause plugin is active. Its exit code is ignored: failing tests are evidence.
+    default: ""
+  out:
+    description: Output folder for report.json, report.csv, report.html and comment.md.
+    default: foretell-report
+  csv-delimiter:
+    description: '"," or ";". Empty: use csv_delimiter from foretell.yaml.'
+    default: ""
+  python-version:
+    description: Run actions/setup-python with this version first. Empty uses the runner's python3.
+    default: ""
+  baseline-branch:
+    description: Branch that stores baseline.json (never main).
+    default: foretell-baseline
+  publish-report:
+    description: >-
+      mode main only. Also publish report.html as index.html on the baseline branch for GitHub Pages.
+      Off by default: a Pages site is public on most plans, even for private repos.
+    default: "false"
+  artifact-name:
+    description: Name of the uploaded report artifact.
+    default: foretell-report
+  github-token:
+    description: Token for the PR comment.
+    default: ${{ github.token }}
+  comment-author:
+    description: Account whose comment is the sticky one (change it if you post with an app or PAT).
+    default: github-actions[bot]
+  pip-args:
+    description: Extra pip arguments, e.g. --index-url for an internal mirror on offline runners.
+    default: ""
+
+outputs:
+  exit-code:
+    description: "Foretell's exit code: 0 pass, 1 a clause status is in block_on, 2 could not evaluate."
+    value: ${{ steps.evaluate.outputs.exit-code }}
+  report-url:
+    description: Link to the uploaded report artifact.
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      if: inputs.python-version != ''
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    # Installed from this action's own checkout, i.e. the tag in `uses: …/foretell@vX`: the version is pinned.
+    # Installed into the same Python as the team's tests, so the pytest clause marker plugin is active.
+    - name: Install Foretell
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        PIP_ARGS: ${{ inputs.pip-args }}
+        MODE: ${{ inputs.mode }}
+      run: |
+        case "$MODE" in pr|main) ;; *) echo "::error::mode must be pr or main, got '$MODE'"; exit 2 ;; esac
+        # shellcheck disable=SC2086
+        python3 -m pip install --disable-pip-version-check $PIP_ARGS "$ACTION_PATH"
+        python3 -m foretell --version
+
+    - name: Run tests
+      if: inputs.results-command != ''
+      shell: bash
+      env:
+        RESULTS_COMMAND: ${{ inputs.results-command }}
+      run: |
+        set +e
+        bash -c "$RESULTS_COMMAND"
+        echo "Test command exited with $?. Failing tests are evidence, so Foretell continues."
+        exit 0
+
+    - name: Fetch baseline
+      shell: bash
+      env:
+        BASELINE_BRANCH: ${{ inputs.baseline-branch }}
+      run: python3 -m foretell baseline fetch --branch "$BASELINE_BRANCH" --to "$RUNNER_TEMP/foretell-baseline.json"
+
+    # Writes the outputs and records the exit code; this step never fails the job itself.
+    - name: Evaluate
+      id: evaluate
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        OUT: ${{ inputs.out }}
+        CSV_DELIMITER: ${{ inputs.csv-delimiter }}
+      run: |
+        set +e
+        args=(evaluate --config "$CONFIG" --out "$OUT" --baseline "$RUNNER_TEMP/foretell-baseline.json")
+        if [ -n "$CSV_DELIMITER" ]; then args+=(--csv-delimiter "$CSV_DELIMITER"); fi
+        python3 -m foretell "${args[@]}"
+        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    # Uploaded even when the check fails.
+    - name: Upload report
+      id: upload
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.out }}
+        if-no-files-found: warn
+
+    - name: Write comment
+      if: always()
+      shell: bash
+      env:
+        OUT: ${{ inputs.out }}
+        REPORT_URL: ${{ steps.upload.outputs.artifact-url }}
+        MODE: ${{ inputs.mode }}
+      run: python3 -m foretell ci comment --out "$OUT" --report-url "$REPORT_URL" --context "$MODE"
+
+    # Always writes the job summary; never fails the job (fork PRs get a read-only token).
+    - name: Post comment
+      if: always()
+      shell: bash
+      env:
+        OUT: ${{ inputs.out }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        COMMENT_AUTHOR: ${{ inputs.comment-author }}
+        MODE: ${{ inputs.mode }}
+      run: |
+        args=(ci post-comment --comment "$OUT/comment.md" --author "$COMMENT_AUTHOR")
+        if [ "$MODE" = main ]; then args+=(--summary-only); fi
+        python3 -m foretell "${args[@]}"
+
+    # mode main: record the baseline first, then fail below if main itself has a blocking clause.
+    - name: Update baseline branch
+      if: always() && inputs.mode == 'main' && steps.evaluate.outputs.exit-code != '2' && steps.evaluate.outputs.exit-code != ''
+      shell: bash
+      env:
+        OUT: ${{ inputs.out }}
+        BASELINE_BRANCH: ${{ inputs.baseline-branch }}
+        PUBLISH_REPORT: ${{ inputs.publish-report }}
+      run: |
+        args=(baseline publish --branch "$BASELINE_BRANCH" --report "$OUT/report.json")
+        if [ "$PUBLISH_REPORT" = true ]; then args+=(--report-html "$OUT/report.html"); fi
+        python3 -m foretell "${args[@]}"
+
+    - name: Foretell result
+      if: always()
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.evaluate.outputs.exit-code }}
+      run: |
+        if [ -z "$EXIT_CODE" ]; then echo "::error::Foretell did not run; see the steps above."; exit 2; fi
+        case "$EXIT_CODE" in
+          0) echo "Foretell: no clause status is in block_on." ;;
+          1) echo "::error::Foretell: a clause status is in block_on. See the PR comment or job summary." ;;
+          *) echo "::error::Foretell could not evaluate. See the PR comment or job summary." ;;
+        esac
+        exit "$EXIT_CODE"

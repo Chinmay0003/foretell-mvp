@@ -266,3 +266,65 @@ def test_installed_console_script_runs(tmp_path):
     assert r.returncode == 0 and r.stdout.strip() == "foretell 0.1.0"
     r = subprocess.run([sys.executable, "-m", "foretell", "catalogue"], capture_output=True, text=True)
     assert r.returncode == 0 and "Towing trailers" in r.stdout
+
+
+# ---------------------------------------------------------------- CI helpers
+
+
+def test_ci_comment_adds_artifact_link_and_main_note(capsys, tmp_path):
+    root = make_repo(tmp_path, max_vel_x=1.22)
+    evaluate_in(capsys, root)
+    out = str(root / "foretell-report")
+    run_cli(capsys, "ci", "comment", "--out", out, "--report-url", "https://github.com/acme/amr/actions/runs/1/artifacts/9")
+    c = (root / "foretell-report/comment.md").read_text()
+    assert "[Full evidence report](https://github.com/acme/amr/actions/runs/1/artifacts/9)" in c
+    assert "This result is on main" not in c
+    run_cli(capsys, "ci", "comment", "--out", out, "--context", "main")
+    c = (root / "foretell-report/comment.md").read_text()
+    assert "**This result is on main.** A clause in block_on was merged without the Foretell check being required." in c
+
+
+def test_ci_comment_keeps_error_comment_and_adds_run_link(capsys, tmp_path, monkeypatch):
+    root = make_repo(tmp_path, write_results=False)
+    assert evaluate_in(capsys, root)[0] == 2
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/amr")
+    monkeypatch.setenv("GITHUB_RUN_ID", "5")
+    run_cli(capsys, "ci", "comment", "--out", str(root / "foretell-report"), "--report-url", "https://x/artifact")
+    c = (root / "foretell-report/comment.md").read_text()
+    assert c.startswith("<!-- foretell -->\n### ⚠️ Foretell could not evaluate")
+    assert "[Workflow run and logs](https://github.com/acme/amr/actions/runs/5)" in c
+    assert c.rstrip().endswith("_Pre-assessment evidence — not a certification._")
+
+
+def test_ci_post_comment_without_github_writes_nothing_and_exits_0(capsys, tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    c = tmp_path / "comment.md"
+    c.write_text("<!-- foretell -->\n### ✅ No failing clauses\n")
+    code, out, _ = run_cli(capsys, "ci", "post-comment", "--comment", str(c))
+    assert code == 0 and "::warning::Could not post the PR comment (no GITHUB_TOKEN)" in out
+    assert "No failing clauses" in summary.read_text()
+
+
+def test_baseline_fetch_and_publish_commands(capsys, tmp_path):
+    remote, work = tmp_path / "remote.git", tmp_path / "work"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    subprocess.run(["git", "clone", "-q", str(remote), str(work)], check=True, capture_output=True)
+    make_repo(work)
+    for args in (["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"], ["add", "-A"],
+                 ["commit", "-qm", "init"], ["push", "-q", "origin", "main"]):
+        subprocess.run(["git", *args], cwd=work, check=True)
+    dest = tmp_path / "baseline.json"
+    code, out, _ = run_cli(capsys, "baseline", "fetch", "--repo", str(work), "--to", str(dest))
+    assert code == 0 and out.startswith("No baseline yet") and not dest.exists()
+    evaluate_in(capsys, work)
+    code, out, _ = run_cli(capsys, "baseline", "publish", "--repo", str(work),
+                           "--report", str(work / "foretell-report/report.json"))
+    assert code == 0 and out.startswith("Baseline updated: foretell-baseline")
+    code, out, _ = run_cli(capsys, "baseline", "fetch", "--repo", str(work), "--to", str(dest))
+    assert code == 0 and dest.is_file()
+    code, out, _ = run_cli(capsys, "baseline", "publish", "--repo", str(work),
+                           "--report", str(work / "foretell-report/report.json"))
+    assert out.startswith("Baseline unchanged")

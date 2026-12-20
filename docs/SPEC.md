@@ -26,6 +26,7 @@ Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
 - **r5 (2026-12-20).** "Needs review: applicability changed"; a listed document that is missing gives GAP; flaky-test note; step 3 report requirements (§4); demo gets document evidence for 4.7 and 4.12.
 - **r6 (2026-12-20).** Comment groups clauses with identical evidence changes; calculated fixes for `speed_field_bands`; runner prefixes stripped from failure lines in the comment; the headline says "Foretell check failed", not "merge blocked".
 - **r7 (2026-12-20).** CLI details: an error comment on exit 2 that replaces any stale results; `baseline update` writes only when results changed and records the commit and date; "vs baseline from main" wording; `--quiet` still prints the verdict; `init` lists what to fill in first; GAP-aware headline.
+- **r8 (2026-12-20).** The baseline is stored on a `foretell-baseline` branch, replacing the `[skip ci]` commit to main; GitHub action and example workflows; CI helper commands; fork-PR guard for self-hosted runners.
 
 ---
 
@@ -298,34 +299,55 @@ The engine's full result (§3.6).
 
 ## 5. PR gate (GitHub Action)
 
-Ship `action.yml` as a composite action, plus an example workflow:
+`action.yml` is a composite action. It installs Foretell from its own checkout, so the version is pinned by the tag in `uses: <owner>/foretell@vX.Y.Z`. It installs into the runner's current Python, so the pytest marker plugin is active for `results-command`.
 
-```yaml
-on: pull_request
-jobs:
-  foretell:
-    runs-on: [self-hosted]          # customer's own machine; ubuntu-latest for the demo
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - run: <team's own test command producing JUnit XML>
-        continue-on-error: true
-      - uses: ./                    # foretell action
-      - uses: actions/upload-artifact@v4
-        with: {name: foretell-report, path: foretell-report/}
-```
+**Inputs**
+- the inputs requested for this step: `mode` (`pr` | `main`), `config`, `results-command`, `out`, `csv-delimiter`, `python-version`;
+- added during the build: `baseline-branch`, `publish-report`, `artifact-name`, `github-token`, `comment-author`, `pip-args`.
 
-- **One sticky PR comment,** updated in place rather than reposted. Find it by a hidden marker `<!-- foretell -->`.
-- **Comment content:**
-  - headline: "N clauses regressed" when there are regressions against main, otherwise "N clauses failing" or "No failing clauses". When the exit code is 1 it adds "· Foretell check failed", never "merge blocked": Foretell can't know whether branch protection makes the check required. With no failures, the headline never shows a bare green tick while clauses lack evidence: "✅ No failing clauses · 15 clauses have no evidence yet", or, when every applicable clause is GAP (e.g. straight after `init`), "⚠️ No evidence yet for 24 clauses — add evidence in foretell.yaml" (exit code stays 0). The same headline is used in the terminal, the comment and the HTML
-  - changes since main: the status change plus the evidence that changed, e.g. `speed_field_bands: pass → fail (no protective field covers 1.2–1.3 m/s)`
-  - failing clauses with the first failure line
-  - the number of gaps
-  - a link to the report artifact
-  - the not-a-certification line
-- The job fails when the exit code is 1. It blocks the merge only if the check is required in the repo's branch protection; the README explains how to set that up.
-- A separate workflow runs on push to `main` and runs `foretell baseline update`, which commits `.foretell/baseline.json` with `[skip ci]` in the commit message.
-- The code never leaves the runner, and there are no external calls.
+**Step order**
+1. Set up Python (optional), then install Foretell.
+2. Run `results-command` (optional). Its exit code is ignored: failing tests are evidence.
+3. `foretell baseline fetch` from the `foretell-baseline` branch.
+4. `foretell evaluate`. It records its exit code and never fails the step.
+5. `actions/upload-artifact@v4` (`if: always()`), whose `artifact-url` output gives the report link.
+6. `foretell ci comment --report-url <artifact-url>` re-renders `comment.md`.
+7. `foretell ci post-comment` creates or updates the sticky comment and always writes `$GITHUB_STEP_SUMMARY`.
+8. Only in `main` mode: `foretell baseline publish`.
+9. Exit with Foretell's exit code.
+
+Only the last step fails the job. The report is uploaded even when the check fails.
+
+**Sticky comment**
+- Found by the hidden marker `<!-- foretell -->` **and** the author (`comment-author`, default `github-actions[bot]`), so a person quoting the marker is never edited.
+- If there are several, the newest is updated.
+- Comments are listed 100 per page, following `Link: rel="next"`.
+- Implemented in Python with the standard library (`foretell/github.py`) and unit-tested with a fake HTTP layer.
+- A posting failure never fails the job. Causes include a fork PR's read-only token, a network error, or a missing token. The result is always in the job summary.
+
+**Comment content:** see §4.4.
+
+**Permissions**
+- PR workflow: `contents: read` and `pull-requests: write`.
+- Main workflow: `contents: write`.
+
+**Baseline storage.** The baseline lives on a dedicated `foretell-baseline` branch, holding only `baseline.json`, so it works when main is protected. Nothing is committed to main.
+- The push-to-main workflow evaluates main and publishes to that branch, only when results changed. It uses git plumbing (no checkout or worktree) and runs under a `concurrency: foretell-baseline` group.
+- It then fails if main itself has a blocking status. The job summary says the change was merged without the check being required.
+- The PR workflow fetches the branch. A missing branch means "no baseline yet".
+
+**Fork PRs**
+- The self-hosted example only runs for PRs from the same repository: `if: github.event.pull_request.head.repo.full_name == github.repository`.
+- The README warns never to use self-hosted runners for fork PRs on public repos.
+- The `ubuntu-latest` example has no guard.
+
+**Stable report link (optional).** With `publish-report: true`, `index.html` is also committed to `foretell-baseline` for GitHub Pages. It is off by default because Pages sites are public on most plans.
+
+**Required check.** The job fails when the exit code is 1 or 2. It blocks the merge only if `Foretell` is a required status check in the branch ruleset or protection; the README explains how to set that up.
+
+**What leaves the runner.** Code and test data never leave it. Results are stored only on the team's GitHub: the PR comment, the job summary, the report artifact, the baseline branch, and Pages only if enabled.
+
+Example workflows are in `examples/workflows/`: `foretell-pr.yml` (self-hosted), `foretell-pr-ubuntu.yml`, `foretell-main.yml` and `foretell-main-ubuntu.yml`.
 
 ## 6. CLI
 
@@ -334,9 +356,15 @@ foretell init                 # writes a foretell.yaml template from the catalog
 foretell evaluate             # steps in §3, writes foretell-report/
 foretell baseline update      # copies report.json to .foretell/baseline.json when results changed
 foretell catalogue            # prints clauses and routes
+
+# CI helpers used by the action (§5)
+foretell baseline fetch       # copies baseline.json from the foretell-baseline branch
+foretell baseline publish     # commits the report to the foretell-baseline branch if results changed
+foretell ci comment           # re-renders comment.md with the report artifact link
+foretell ci post-comment      # creates or updates the sticky PR comment and writes the job summary
 ```
 
-Uses `argparse`. Dependencies: `pyyaml` and `jinja2`. Python 3.10+. `python -m foretell` also works.
+Uses `argparse`. Dependencies: `pyyaml>=5.4` and `jinja2>=3.0`, kept broad so installing into a team's test environment doesn't conflict with their pins. Python 3.10+. `python -m foretell` also works.
 
 **Exit codes** (shown in `--help`):
 - `0`: no clause status is in `block_on`.

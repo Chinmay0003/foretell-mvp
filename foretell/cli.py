@@ -17,10 +17,13 @@ from pathlib import Path
 from . import DISCLAIMER, __version__
 from .catalogue import CatalogueError, available_catalogues, load_catalogue
 from .config import ROBOT_TYPES, ConfigError, load_config
-from .engine import evaluate, load_baseline, results_signature
+from .engine import evaluate, load_baseline
 from .init import next_steps, starter_config
 from .junit import ResultsError
-from .report import render_terminal, write_error_outputs, write_outputs
+from .baseline import BaselineError, dumps, fetch_baseline, make_baseline, publish_baseline, unchanged
+from .github import DEFAULT_AUTHOR, post_sticky_comment
+from .report import (COMMENT_MARKER, render_comment, render_error_comment, render_terminal, write_error_outputs,
+                     write_outputs)
 
 EXIT_OK, EXIT_BLOCK, EXIT_ERROR = 0, 1, 2
 
@@ -132,19 +135,82 @@ def cmd_baseline_update(args) -> int:
         return EXIT_ERROR
 
     old, _ = load_baseline(baseline_path)
-    if old is not None and not args.force and results_signature(old) == results_signature(new):
+    if not args.force and unchanged(old, new):
         sha = (old.get("baseline_record") or {}).get("commit") or "unknown commit"
         print(f"Baseline unchanged: results match {baseline_path} (from main at {sha[:7]}). Nothing written.")
         return EXIT_OK
-
-    run = new.get("run") or {}
-    new["baseline_record"] = {"commit": run.get("commit"), "branch": run.get("branch"),
-                              "date": run.get("generated_at")}
+    baseline = make_baseline(new)
     baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    baseline_path.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    sha = (run.get("commit") or "unknown commit")[:7]
+    baseline_path.write_text(dumps(baseline), encoding="utf-8")
+    sha = (baseline["baseline_record"].get("commit") or "unknown commit")[:7]
     print(f"Baseline updated: {baseline_path} now holds results from {sha}.")
     return EXIT_OK
+
+
+def cmd_baseline_fetch(args) -> int:
+    try:
+        found = fetch_baseline(args.repo, args.branch, args.to, remote=args.remote)
+    except BaselineError as e:
+        _print_err(str(e), "check that the workflow checked out the repo with actions/checkout.")
+        return EXIT_ERROR
+    if found:
+        print(f"Fetched the baseline from branch {args.branch} to {args.to}.")
+    else:
+        Path(args.to).unlink(missing_ok=True)
+        print(f"No baseline yet: branch {args.branch} doesn't exist on {args.remote}. "
+              "The first push to main creates it.")
+    return EXIT_OK
+
+
+def cmd_baseline_publish(args) -> int:
+    try:
+        _changed, message = publish_baseline(args.repo, args.branch, args.report, remote=args.remote,
+                                             report_html=args.report_html, force=args.force)
+    except BaselineError as e:
+        _print_err(str(e), "the job needs `permissions: contents: write` to push the baseline branch.")
+        return EXIT_ERROR
+    print(message)
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------- CI helpers
+
+
+def cmd_ci_comment(args) -> int:
+    """Re-render comment.md with the artifact link (written after the upload)."""
+    out = Path(args.out)
+    report_path = out / "report.json"
+    if report_path.is_file():
+        d = json.loads(report_path.read_text(encoding="utf-8"))
+        (out / "comment.md").write_text(render_comment(d, report_url=args.report_url or None, context=args.context),
+                                        encoding="utf-8")
+        print(f"Wrote {out / 'comment.md'}" + (f" with link {args.report_url}" if args.report_url else ""))
+        return EXIT_OK
+    comment = out / "comment.md"
+    run_url = _github_run_url()
+    if comment.is_file() and run_url:
+        # Exit-2 run: keep the error comment and add a link to the logs.
+        text = comment.read_text(encoding="utf-8")
+        if run_url not in text:
+            text = text.replace("\n\n_", f"\n[Workflow run and logs]({run_url})\n\n_", 1)
+            comment.write_text(text, encoding="utf-8")
+    elif not comment.is_file():
+        comment.parent.mkdir(parents=True, exist_ok=True)
+        comment.write_text(render_error_comment("Foretell did not run", "see the workflow logs.", run_url=run_url),
+                           encoding="utf-8")
+    print(f"Kept the error comment in {comment}")
+    return EXIT_OK
+
+
+def cmd_ci_post_comment(args) -> int:
+    path = Path(args.comment)
+    body = path.read_text(encoding="utf-8") if path.is_file() else render_error_comment(
+        "no comment.md was written", "see the workflow logs.", run_url=_github_run_url())
+    if not body.lstrip().startswith(COMMENT_MARKER):
+        body = f"{COMMENT_MARKER}\n{body}"
+    for line in post_sticky_comment(body, author=args.author, summary_only=args.summary_only):
+        print(line)
+    return EXIT_OK  # posting never fails the job
 
 
 # ---------------------------------------------------------------- catalogue
@@ -204,6 +270,36 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--baseline", default=".foretell/baseline.json")
     b.add_argument("--force", action="store_true", help="write even if only run details changed")
     b.set_defaults(func=cmd_baseline_update)
+    b = bsub.add_parser("fetch", help="CI: copy baseline.json from the baseline branch", formatter_class=fmt,
+                        epilog=EXIT_CODES_HELP)
+    b.add_argument("--branch", default="foretell-baseline")
+    b.add_argument("--remote", default="origin")
+    b.add_argument("--repo", default=".", help="git repository (default: current folder)")
+    b.add_argument("--to", required=True, help="where to write baseline.json")
+    b.set_defaults(func=cmd_baseline_fetch)
+    b = bsub.add_parser("publish", help="CI: commit the report to the baseline branch if results changed",
+                        formatter_class=fmt, epilog=EXIT_CODES_HELP)
+    b.add_argument("--branch", default="foretell-baseline")
+    b.add_argument("--remote", default="origin")
+    b.add_argument("--repo", default=".")
+    b.add_argument("--report", default="foretell-report/report.json")
+    b.add_argument("--report-html", help="also publish this report as index.html (for GitHub Pages)")
+    b.add_argument("--force", action="store_true")
+    b.set_defaults(func=cmd_baseline_publish)
+
+    s = sub.add_parser("ci", help="CI helpers used by the GitHub action", formatter_class=fmt, epilog=EXIT_CODES_HELP)
+    csub = s.add_subparsers(dest="ci_command", required=True, metavar="action")
+    c = csub.add_parser("comment", help="re-render comment.md with the report artifact link", formatter_class=fmt)
+    c.add_argument("--out", default="foretell-report")
+    c.add_argument("--report-url", default="")
+    c.add_argument("--context", choices=["pr", "main"], default="pr")
+    c.set_defaults(func=cmd_ci_comment)
+    c = csub.add_parser("post-comment", help="post or update the sticky PR comment; never fails the job",
+                        formatter_class=fmt)
+    c.add_argument("--comment", default="foretell-report/comment.md")
+    c.add_argument("--author", default=DEFAULT_AUTHOR, help="account that posts the comment")
+    c.add_argument("--summary-only", action="store_true", help="only write the job summary (main branch)")
+    c.set_defaults(func=cmd_ci_post_comment)
 
     s = sub.add_parser("catalogue", help="print clauses and routes", formatter_class=fmt, epilog=EXIT_CODES_HELP)
     s.add_argument("--standard", default="iso3691_4_2023", choices=available_catalogues())

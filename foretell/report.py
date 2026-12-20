@@ -21,6 +21,8 @@ from .engine import Report
 
 COMMENT_MARKER = "<!-- foretell -->"
 COMMENT_MAX_LINES_CALM = 15  # when nothing regressed (spec §4.4)
+MAIN_NOTE = ("**This result is on main.** A clause in block_on was merged without the Foretell check being "
+             "required. Make `Foretell` a required status check (README: making the check required).")
 CSV_COLUMNS = ("clause", "parent", "topic", "route", "status", "evidence_type", "name", "result", "trust",
                "source", "detail", "notes", "duration_s", "commit", "report_date", "disclaimer")
 
@@ -258,7 +260,7 @@ def exit_reason(d: dict) -> str:
     return f"exit 0: no clause is {' or '.join(statuses)} (block_on is [{', '.join(d['block_on'])}])"
 
 
-def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
+def _comment_lines(d: dict, report_url: str | None, cap: int, context: str = "pr") -> list[str]:
     counts = d["summary"]
     regressed_parents = {ch["parent"] for ch in d["changes"] if ch["regression"]}
     failing = [c for c in d["clauses"] if not c["is_subclause"] and c["status"] == "FAIL"]
@@ -267,6 +269,8 @@ def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
     meta = (f"{d['robot']['model']} · {d['standard']['name']} · commit `{fmt.short_sha(d['run'].get('commit'))}`"
             f" · {baseline_phrase(d)}")
     lines = [COMMENT_MARKER, f"### {headline(d)}", meta]
+    if context == "main" and d["exit_code"] == 1:
+        lines += ["", MAIN_NOTE]
 
     def section(title: str, items: list[str]) -> None:
         if not items:
@@ -304,7 +308,8 @@ def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
     return lines
 
 
-def render_error_comment(reason: str, hint: str | None, details: list[str] | None = None) -> str:
+def render_error_comment(reason: str, hint: str | None, details: list[str] | None = None,
+                         run_url: str | None = None) -> str:
     """Sticky comment for exit code 2. It replaces the previous run's results so they can't be
     mistaken for results of this commit."""
     lines = [COMMENT_MARKER, f"### ⚠️ Foretell could not evaluate — {reason}"]
@@ -315,6 +320,8 @@ def render_error_comment(reason: str, hint: str | None, details: list[str] | Non
     if hint:
         lines.append("")
         lines.append(f"Check: {hint}")
+    if run_url:
+        lines.append(f"[Workflow run and logs]({run_url})")
     lines.append("")
     lines.append(f"_{DISCLAIMER}_")
     return "\n".join(lines) + "\n"
@@ -373,12 +380,12 @@ def render_terminal(d: dict, paths: dict[str, Path] | None = None, quiet: bool =
     return "\n".join(out) + "\n"
 
 
-def render_comment(d: dict, report_url: str | None = None) -> str:
+def render_comment(d: dict, report_url: str | None = None, context: str = "pr") -> str:
     calm = d["regressed_count"] == 0
     cap = 10
-    lines = _comment_lines(d, report_url, cap)
+    lines = _comment_lines(d, report_url, cap, context)
     # Keep the calm comment short: shrink the lists until it fits (spec §4.4).
     while calm and len(lines) > COMMENT_MAX_LINES_CALM and cap > 1:
         cap -= 1
-        lines = _comment_lines(d, report_url, cap)
+        lines = _comment_lines(d, report_url, cap, context)
     return "\n".join(lines) + "\n"

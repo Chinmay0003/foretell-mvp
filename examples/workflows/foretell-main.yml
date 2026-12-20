@@ -1,0 +1,30 @@
+# Foretell on main: evaluate, then update the foretell-baseline branch (main itself is never written).
+name: Foretell baseline
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # to push the foretell-baseline branch
+
+concurrency:
+  group: foretell-baseline
+  cancel-in-progress: false
+
+jobs:
+  foretell:
+    name: Foretell (main)
+    runs-on: [self-hosted]   # pushes to main are trusted code
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Team tests
+        run: colcon test --event-handlers console_direct+ && colcon test-result --verbose
+        continue-on-error: true
+
+      - uses: your-org/foretell@v0.1.0
+        with:
+          mode: main
+          config: foretell.yaml
+          # publish-report: true   # report.html on the baseline branch for GitHub Pages (public on most plans)

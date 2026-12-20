@@ -1,0 +1,32 @@
+# Foretell PR gate on GitHub-hosted runners (used by the demo repo).
+name: Foretell
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: foretell-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  foretell:
+    name: Foretell
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: python -m pip install pytest
+
+      # Foretell installs first, then runs the tests, so @pytest.mark.clause is written to JUnit.
+      - uses: your-org/foretell@v0.1.0
+        with:
+          config: foretell.yaml
+          results-command: python -m pytest --junitxml=build/test_results/pytest.xml

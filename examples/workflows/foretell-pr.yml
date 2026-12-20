@@ -1,0 +1,34 @@
+# Foretell PR gate on the team's own (self-hosted) runner.
+# Copy to .github/workflows/ and replace your-org/foretell with where the Foretell action lives.
+name: Foretell
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: foretell-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  foretell:
+    name: Foretell
+    # Security: a self-hosted runner must never run code from a fork PR. Only PRs whose branch
+    # lives in this repository run here. Never use self-hosted runners for fork PRs on public repos.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted]
+    steps:
+      - uses: actions/checkout@v4
+
+      # The team's own test command, writing JUnit XML (colcon, gtest, launch_testing, pytest).
+      # Install foretell into this Python first if you link pytest tests with @pytest.mark.clause,
+      # or pass the command as results-command below instead.
+      - name: Team tests
+        run: colcon test --event-handlers console_direct+ && colcon test-result --verbose
+        continue-on-error: true
+
+      - uses: your-org/foretell@v0.1.0
+        with:
+          config: foretell.yaml

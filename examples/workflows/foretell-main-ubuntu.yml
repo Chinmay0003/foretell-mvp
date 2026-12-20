@@ -1,0 +1,33 @@
+# Foretell on main, GitHub-hosted runners (used by the demo repo).
+name: Foretell baseline
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # to push the foretell-baseline branch
+
+concurrency:
+  group: foretell-baseline
+  cancel-in-progress: false
+
+jobs:
+  foretell:
+    name: Foretell (main)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: python -m pip install pytest
+
+      - uses: your-org/foretell@v0.1.0
+        with:
+          mode: main
+          config: foretell.yaml
+          results-command: python -m pytest --junitxml=build/test_results/pytest.xml
