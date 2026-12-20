@@ -22,6 +22,7 @@ Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
 
 - **r2 (2026-12-20).** The product is aimed at AMR makers. Changes: a `robot:` spec-sheet block (§2.1); declared exceptions and the `EXCEPTION` status (§2.3, §3.3); sub-clause IDs with roll-up (§2.4, §3.4); `max_param` no longer tied to Nav2 (§3.2); a new `speed_field_bands` check (§3.2); a new `analytic` trust level; GAP reasons for unmatched patterns and skipped tests; a marker `trust=` argument; an AMR-style demo with two demo PRs (§7); AMR wording (§4). Decisions from the step 0 review are recorded inline.
 - **r3 (2026-12-20).** Open questions resolved: a failing check on an exception clause gives FAIL with a note; regressions are reported with per-evidence changes and the headline "N clauses regressed"; clause 5.1 added to the catalogue; demo PR 2 changed to 1.22 m/s.
+- **r4 (2026-12-20).** Annexes B–E added; exit code 2 for missing or unreadable test results; optional `v_min` and overlapping speed bands; the diff ignores run metadata; per-evidence results in report.json; deterministic ordering.
 
 ---
 
@@ -68,9 +69,15 @@ clauses:
   - {id: "5.4",  topic: "Verification: fitness for purpose", route: hardware}
   - {id: "6",    topic: "Information for use", route: document}
   - {id: "A",    topic: "Annex A: operating zones", route: document}
+  - {id: "B",    topic: "Annex B: list of significant hazards", route: document}
+  - {id: "C",    topic: "Annex C: rated capacity", route: document}
+  - {id: "D",    topic: "Annex D: load transfer operations", route: document}
+  - {id: "E",    topic: "Annex E: verification of safety requirements", route: document}
 ```
 
 `route` is the normal way evidence is produced: `sim`, `config`, `hardware` or `document`.
+
+Coverage was checked against the standard's contents page: clause 4 runs from 4.1 to 4.14, clause 5 from 5.1 to 5.4, and there are annexes A to E. Sub-clauses such as 6.1–6.4 or 4.9.4 are not catalogue entries; they are accepted through the parent lookup (§2.4). A unit test checks that this list and the package YAML are identical.
 
 ## 2. Project config in the customer repo: `foretell.yaml`
 
@@ -182,6 +189,8 @@ bands:
 
 It checks:
 1. **Coverage.** This uses the *documented* max speed (`speed_limit`), not the configured speed. Configured speed going past the documented max is the job of the `max_param` check on 4.3, so each failure has a single cause. The speed bands are contiguous from 0 up to `speed_limit`, with no speed left without a protective field. Each band covers the speeds above the previous band's `v_max` (or above 0) up to its own `v_max`. The highest `v_max` must be ≥ `speed_limit`. Failure names the uncovered range, e.g. "no protective field covers 1.2–1.3 m/s".
+   - Bands may give an optional `v_min`. Without it, a band starts at the previous band's `v_max` (or 0).
+   - Bands may overlap, because scanners switch field sets with hysteresis. Only uncovered gaps fail, and the message names the gap, e.g. "no protective field covers 0.8–0.9 m/s". That includes a gap at the top: "no protective field covers 1.2–1.3 m/s".
 2. **Stopping distance per band**, at the band's `v_max`: required = v·(response_time_s + brake_engage_s) + v²/(2·decel) + tolerance_m, and required ≤ stop_field_m.
 
 It reports the margin (stop_field_m − required) for each band and says which band fails. Its trust is `analytic`, so a pass still gives NEEDS_HARDWARE ("confirm with a physical stopping test").
@@ -208,9 +217,21 @@ A catalogue clause's summary status is the worst of its own status and its sub-c
 
 ### 3.5 Baseline diff, outputs, exit code
 
-1. **Diff against the baseline.** Read `.foretell/baseline.json` (the last report from `main`) and list the clauses whose status changed, e.g. `4.2 NEEDS_HARDWARE → FAIL`. For each, also list the evidence items whose result changed, e.g. `speed_field_bands: pass → fail (no protective field covers 1.2–1.3 m/s)`. A change to a worse status is a **regression**, using the roll-up order in §3.4. If there is no baseline, say so.
+1. **Diff against the baseline.** Read `.foretell/baseline.json` (the last report from `main`) and list the clauses whose status changed, e.g. `4.2 NEEDS_HARDWARE → FAIL`. For each, also list the evidence items whose result changed, e.g. `speed_field_bands: pass → fail (no protective field covers 1.2–1.3 m/s)`. A change to a worse status is a **regression**. For this, FAIL > GAP > NEEDS_HARDWARE > DOC > {PASS, EXCEPTION, N/A}: moving between PASS, EXCEPTION and N/A is not a regression. A new row counts as a regression only if it FAILs. The headline count is the number of distinct catalogue clauses with a regression, so a sub-clause and its parent count once. If there is no baseline, or it is unreadable, say so and continue; this is never exit code 2.
 2. Write `foretell-report/report.json`, `report.csv`, `report.html` and `comment.md`.
-3. Exit codes: 1 if any clause (summary or sub-clause) has a status in `block_on` (`fail` → FAIL, `gap` → GAP), otherwise 0.
+3. **Exit codes:**
+   - `0`: no clause has a status in `block_on`.
+   - `1`: some clause (summary or sub-clause) has a status in `block_on` (`fail` → FAIL, `gap` → GAP).
+   - `2`: evaluation error, so the gate fails closed. Causes:
+     - `foretell.yaml` is invalid.
+     - A `results` glob matched no files. The message names the glob. This is not an error when `foretell.yaml` and the catalogue have no test-linked evidence (config checks and documents only); markers can only be found in results, so they don't count here.
+     - A results file can't be parsed (malformed or truncated). The message names the file.
+
+### 3.6 Diff and report stability
+
+- The diff compares only clause statuses and evidence outcomes. Timestamp, commit, branch and test durations are ignored, so re-running the same commit gives no changes.
+- `report.json` holds a result and details for every evidence item, not just a status per clause. For `speed_field_bands` that includes every band result. Steps 3 and 5 build on this.
+- Everything is sorted: clauses in catalogue order with sub-clauses after their parent, and evidence by key. Repeated runs therefore give the same `report.json` apart from run metadata.
 
 ## 4. Evidence report (static HTML, a single file, light theme)
 
@@ -261,6 +282,8 @@ foretell evaluate             # steps in §3, writes foretell-report/
 foretell baseline update      # copy report.json -> .foretell/baseline.json
 foretell catalogue            # print clauses and routes
 ```
+
+Exit codes (shown in `--help`): 0 = no blocking clauses, 1 = a clause status is in `block_on`, 2 = evaluation error (invalid config, no test results found, or unreadable results file).
 
 Use `argparse`. Dependencies: `pyyaml` and `jinja2`. Python 3.10+.
 
@@ -313,3 +336,6 @@ Say clearly in the README that the braking test is an illustrative stand-in, not
 2. The demo baseline for 4.2 and 4.8 is NEEDS_HARDWARE, so PR 1 shows `NEEDS_HARDWARE → FAIL`. That is the honest result, because simulation or a calculation is not a hardware test. The comment makes the regression obvious through its headline and the per-evidence changes.
 3. 5.1 is added to the catalogue.
 4. `test_braking` reads the configured `max_vel_x`. Demo PR 2 uses 1.22 m/s.
+
+## Open questions for later versions
+1. **Stale hardware evidence.** `hardware_witnessed` evidence should record the config it was tested at (speed, payload, field set). When the config moves past that, the evidence becomes stale and the clause drops back to NEEDS_HARDWARE. This answers "does this change need a new physical test?". Not in v0.1.

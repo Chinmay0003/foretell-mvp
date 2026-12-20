@@ -21,3 +21,7 @@ clauses:
   - {id: "5.4",  topic: "Verification: fitness for purpose", route: hardware}
   - {id: "6",    topic: "Information for use", route: document}
   - {id: "A",    topic: "Annex A: operating zones", route: document}
+  - {id: "B",    topic: "Annex B: list of significant hazards", route: document}
+  - {id: "C",    topic: "Annex C: rated capacity", route: document}
+  - {id: "D",    topic: "Annex D: load transfer operations", route: document}
+  - {id: "E",    topic: "Annex E: verification of safety requirements", route: document}

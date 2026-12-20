@@ -16,6 +16,9 @@ test = ["pytest>=7"]
 [project.scripts]
 foretell = "foretell.cli:main"
 
+[project.entry-points.pytest11]
+foretell = "foretell.pytest_plugin"
+
 [tool.setuptools.packages.find]
 include = ["foretell*"]
 
