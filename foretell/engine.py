@@ -314,7 +314,9 @@ def clause_status(applies: bool, exception: str | None, route: str,
         return DOC, notes
 
     trusts = {e.trust for e in passed}
-    if trusts <= {"sim_only", "analytic"} and (route == "sim" or trusts == {"analytic"}):
+    # Sim-route clauses are about behaviour on the robot: only a hardware witness test can PASS them.
+    # On other routes, config or test evidence can PASS; a calculation alone (analytic) never does.
+    if (route == "sim" and "hardware_witnessed" not in trusts) or trusts == {"analytic"}:
         notes.append(NOTE_NEEDS_HARDWARE)
         return NEEDS_HARDWARE, notes
     return PASS, notes

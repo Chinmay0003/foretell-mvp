@@ -37,7 +37,7 @@ FOREST = textwrap.dedent("""\
       "4.8":
         evidence:
           - test: "test_fields::*"
-            trust: sim_only
+            trust: config
           - config_check: speed_field_bands
             file: config/safety_fields.yaml
             speed_limit: robot.documented_max_speed_mps.automatic

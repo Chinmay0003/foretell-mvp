@@ -52,7 +52,7 @@ def test_comment_baseline_no_baseline(scenarios):
     assert ls[0] == "<!-- foretell -->"
     assert ls[1] == "### ✅ No failing clauses · 15 clauses have no evidence yet"
     assert "no baseline from main yet" in ls[2]
-    assert "15 GAP · 2 NEEDS_HARDWARE (needs hardware witness test)  " in ls
+    assert "15 GAP · 3 NEEDS_HARDWARE (needs hardware witness test)  " in ls
     assert ls[-1] == "_Pre-assessment evidence — not a certification._"
     assert len(ls) <= 15
 
@@ -71,9 +71,15 @@ def test_comment_pr1(scenarios):
     assert "AssertionError" not in c
     assert "[Full evidence report](https://example.invalid/artifact/1)" in c
     assert "Still failing" not in c
-    # PR 1 leaves no NEEDS_HARDWARE clause: the count line leaves out the zero.
+    assert "15 GAP · 1 NEEDS_HARDWARE (needs hardware witness test)  " in lines(c)   # 4.9
+
+
+def test_comment_count_line_leaves_out_zero_needs_hardware(scenarios):
+    d = scenarios["pr1"].to_dict()
+    d["summary"]["NEEDS_HARDWARE"] = 0
+    c = render_comment(d)
     assert "15 GAP  " in lines(c)
-    assert "0 NEEDS_HARDWARE" not in c
+    assert "NEEDS_HARDWARE (needs" not in c
 
 
 def test_comment_pr2(scenarios):

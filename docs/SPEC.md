@@ -28,6 +28,7 @@ Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
 - **r7 (2026-12-20).** CLI details: an error comment on exit 2 that replaces any stale results; `baseline update` writes only when results changed and records the commit and date; "vs baseline from main" wording; `--quiet` still prints the verdict; `init` lists what to fill in first; GAP-aware headline.
 - **r8 (2026-12-20).** The baseline is stored on a `foretell-baseline` branch, replacing the `[skip ci]` commit to main; GitHub action and example workflows; CI helper commands; fork-PR guard for self-hosted runners.
 - **r9 (2026-12-20).** Demo details (§7): `test_modes` carries `trust="config"`, so 4.9 is PASS and NEEDS_HARDWARE is left for 4.2 and 4.8 only; ROS 2-style layout; a placeholder CODEOWNERS; README line on making the check required; demo PR 1 expectation says the Foretell check fails, not that the merge is blocked; the comment's count line leaves out NEEDS_HARDWARE when it is 0 (§4.4).
+- **r10 (2026-12-20).** Status rule (§3.3): a `sim`-route clause needs at least one passed `hardware_witnessed` item to PASS; evidence that is only `config`, `sim_only` or `analytic` gives NEEDS_HARDWARE. Other routes are unchanged (4.3 still PASSes on config evidence). Demo: `test_fields` is linked with `trust: config`; 4.9 is now NEEDS_HARDWARE; demo baseline counts NEEDS_HARDWARE 3, PASS 1. Repos live under the Chinmay0003 account: the action is `Chinmay0003/foretell-mvp@v0.1.0`. CODEOWNERS team lines are commented out.
 
 ---
 
@@ -120,7 +121,7 @@ clauses:
     applies: true
     evidence:
       - test: "test_fields::*"
-        trust: sim_only
+        trust: config
   "4.9.4": {applies: true, exception: "Handled by site risk assessment per HD-01"}
   "4.10": {applies: false, reason: "No towing function"}
   "6":
@@ -217,8 +218,8 @@ Rules are applied top to bottom, and the first match wins:
 | `EXCEPTION` | `exception:` declared, with its reason shown |
 | `GAP` | applies, but no usable evidence: none linked; or every test pattern matched no tests ("pattern matched no tests"); or every linked test was skipped ("all linked tests skipped"); or the only evidence is listed documents whose files don't exist ("listed document not found: docs/x.pdf") |
 | `DOC` | only document evidence whose files exist (listed, not verified) |
-| `NEEDS_HARDWARE` | passed, and all non-document evidence is `sim_only` or `analytic`, and either the route is `sim` or all of it is `analytic`. Shows "needs hardware witness test" |
-| `PASS` | evidence exists and all of it passed |
+| `NEEDS_HARDWARE` | passed, and either the route is `sim` and no passed evidence is `hardware_witnessed` (evidence that is only `config`, `sim_only` or `analytic` is not enough), or all passed non-document evidence is `analytic`. Shows "needs hardware witness test" |
+| `PASS` | evidence exists and all of it passed. On a `sim`-route clause this needs at least one passed `hardware_witnessed` item; other routes (e.g. 4.3, `config`) can PASS on `config` or test evidence |
 
 Warnings such as "pattern matched no tests" are shown on the clause even when other evidence decides its status.
 
@@ -402,8 +403,8 @@ Uses `argparse`. Dependencies: `pyyaml>=5.4` and `jinja2>=3.0`, kept broad so in
 
 A separate small repo, laid out like a real AMR company's repo, that shows the full flow:
 
-- ROS 2-style layout, framed as "PalletRunner 600 navigation software": an `ament_python` package `palletrunner_nav/`, plus `config/`, `docs/` and `tests/`. Workflows use `ChinmayPPP/foretell@v0.1.0` on `ubuntu-latest`.
-- `.github/CODEOWNERS` assigns `config/safety_fields.yaml`, `docs/` and `foretell.yaml` to a placeholder `@palletrunner/safety-team`, with a comment saying the team is a placeholder.
+- ROS 2-style layout, framed as "PalletRunner 600 navigation software": an `ament_python` package `palletrunner_nav/`, plus `config/`, `docs/` and `tests/`. Workflows use `Chinmay0003/foretell-mvp@v0.1.0` on `ubuntu-latest`.
+- `.github/CODEOWNERS` assigns `config/safety_fields.yaml`, `docs/` and `foretell.yaml` to a placeholder `@palletrunner/safety-team`. The three lines are commented out, because the team doesn't exist and GitHub would flag them.
 
 - Robot: **PalletRunner 600** pallet mover, 600 kg payload, front and rear safety laser scanners (PLd), documented max speed 1.2 m/s automatic and 0.5 m/s manual.
 - `config/nav2_params.yaml` with `max_vel_x: 1.0` (one example of a navigation config).
@@ -412,8 +413,9 @@ A separate small repo, laid out like a real AMR company's repo, that shows the f
 - `docs/stability_test_report.md` (document evidence for 4.7) and `docs/emc_report.md` (document evidence for 4.12), so the report looks like a company part-way through its assessment rather than 17 empty rows.
 - Team tests:
   - `tests/test_braking.py`: the illustrative stand-in. It computes stopping distance analytically, `d = v·t_react + v²/(2·a)`, with payload 600 kg, `a ≈ 0.70 m/s²`, `t_react ≈ 0.2 s` and a protective field of 1.35 m. It is marked `clause("4.2")` and `clause("4.8")`.
-  - `tests/test_fields.py`: a simple field-geometry check.
-  - `tests/test_modes.py`: checks the configured manual-mode speed limit and links to 4.9 with `@pytest.mark.clause("4.9", trust="config")`. It checks a configured limit, not simulated behaviour, so 4.9 is PASS. NEEDS_HARDWARE is left for 4.2 and 4.8 ("speed and braking need a physical witness test").
+  - `tests/test_fields.py`: a simple field-geometry check, linked to 4.8 in `foretell.yaml` with `trust: config` (it checks configured geometry).
+  - `tests/test_modes.py`: checks the configured manual-mode speed limit and links to 4.9 with `@pytest.mark.clause("4.9", trust="config")`. 4.9 is a `sim`-route clause, so with no hardware witness test it is NEEDS_HARDWARE (§3.3, r10).
+- Expected demo baseline at 1.0 m/s: FAIL 0 · GAP 15 · NEEDS_HARDWARE 3 (4.2, 4.8, 4.9) · DOC 3 · PASS 1 (4.3) · EXCEPTION 1 · N/A 1.
 - `foretell.yaml`: 4.10 (towing) is `applies: false`. Annex A is an exception handled by the integrator. `speed_field_bands` is linked to 4.2 and 4.8.
 - **Demo PR 1:** raise `max_vel_x` and `documented_max_speed_mps.automatic` to 1.3 without adding a field band. Expected:
   - `speed_field_bands` fails: no protective field covers 1.2–1.3 m/s.

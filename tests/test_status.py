@@ -137,8 +137,20 @@ def test_hardware_witnessed_makes_sim_route_pass():
     assert clause_status(True, None, "sim", ev)[0] == PASS
 
 
-def test_config_evidence_makes_sim_route_pass():
-    assert clause_status(True, None, "sim", [tst("pass", "sim_only"), check("pass")])[0] == PASS
+def test_config_evidence_does_not_pass_sim_route():
+    # r10: a sim-route clause needs a hardware witness test to PASS; config evidence isn't one.
+    assert clause_status(True, None, "sim", [tst("pass", "sim_only"), check("pass")])[0] == NEEDS_HARDWARE
+    assert clause_status(True, None, "sim", [tst("pass", "config")])[0] == NEEDS_HARDWARE
+    assert clause_status(True, None, "sim", [check("pass")]) == (NEEDS_HARDWARE, ["needs hardware witness test"])
+
+
+def test_config_route_passes_on_config_evidence():
+    assert clause_status(True, None, "config", [check("pass")])[0] == PASS
+    assert clause_status(True, None, "config", [check("pass"), check("pass", "speed_field_bands", "analytic")])[0] == PASS
+
+
+def test_hardware_witnessed_alone_passes_sim_route():
+    assert clause_status(True, None, "sim", [tst("pass", "hardware_witnessed")])[0] == PASS
 
 
 def test_document_ignored_for_needs_hardware():

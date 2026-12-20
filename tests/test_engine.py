@@ -19,7 +19,7 @@ def test_baseline_at_1_0(tmp_path):
     assert r["4.2"].status == "NEEDS_HARDWARE"
     assert r["4.8"].status == "NEEDS_HARDWARE"
     assert r["4.3"].status == "PASS"
-    assert r["4.9"].status == "PASS"   # marker-only clause, trust=config (demo r9)
+    assert r["4.9"].status == "NEEDS_HARDWARE"   # marker-only, trust=config: sim route needs a witness test (r10)
     assert r["4.10"].status == "N/A" and r["4.10"].reason == "No towing function"
     assert r["A"].status == "EXCEPTION"
     assert r["6"].status == "DOC"
@@ -114,7 +114,7 @@ def test_missing_results_with_test_evidence_raises(tmp_path):
 def test_missing_results_ok_without_test_evidence(tmp_path):
     root = make_repo(tmp_path, write_results=False)
     text = (root / "foretell.yaml").read_text().replace(
-        '      - test: "test_fields::*"\n        trust: sim_only\n', "")
+        '      - test: "test_fields::*"\n        trust: config\n', "")
     assert "test_fields" not in text
     (root / "foretell.yaml").write_text(text)
     report = run(root)
@@ -197,7 +197,7 @@ def test_duplicate_test_in_two_files_worse_outcome_wins(tmp_path):
         ("tests.test_fields", "test_front_field_width", "failed", [], "flaky failure")]))
     r = rows(run(root))
     ev = next(e for e in r["4.8"].evidence if e.key == "test:tests.test_fields::test_front_field_width")
-    assert ev.outcome == "fail" and ev.trust == "sim_only"
+    assert ev.outcome == "fail" and ev.trust == "config"
     assert ev.notes == ["flaky: outcomes differed across runs"]
     assert r["4.8"].status == "FAIL"
 
