@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "foretell"
+version = "0.1.0"
+description = "Maps an AMR team's existing test results and config checks to ISO 3691-4 clauses. Pre-assessment evidence — not a certification."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pyyaml>=6", "jinja2>=3.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+foretell = "foretell.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["foretell*"]
+
+[tool.setuptools.package-data]
+foretell = ["data/*.yaml", "templates/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

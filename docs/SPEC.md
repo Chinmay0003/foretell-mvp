@@ -1,0 +1,315 @@
+# Foretell v0.1 build spec: clause catalogue + PR gate + evidence report
+
+## How to use this with Claude Code
+
+Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
+
+> Read docs/SPEC.md fully. We're building Foretell v0.1 exactly as specified: clause catalogue, evaluation engine, evidence report and PR gate. Nothing in "Out of scope".
+>
+> Work in this order, and stop after each step so I can review:
+> 1. Repo scaffold: pyproject, package layout, the clause catalogue YAML (§1), and the `foretell.yaml` schema with validation and clear error messages (§2).
+> 2. The evaluation engine (§3): JUnit parsing, pytest clause markers, the `max_param` and `speed_field_bands` config checks, the status rules, the baseline diff and exit codes, with unit tests for every status rule.
+> 3. The evidence report (§4): Jinja2 HTML, CSV, JSON and comment.md.
+> 4. The CLI (§6).
+> 5. The GitHub composite action and example workflows (§5), including the sticky comment and the baseline update on main.
+> 6. The demo repo (§7), then run the acceptance criteria (§8) and show me the results.
+>
+> Before writing code for each step, give me a short plan (files, functions, data structures) and wait for my OK. Keep dependencies minimal. Never include text from the ISO standard, and never use the words "certified" or "compliant" in output. Ask me if anything in the spec is ambiguous rather than guessing.
+
+---
+
+## Revision log
+
+- **r2 (2026-12-20).** The product is aimed at AMR makers. Changes: a `robot:` spec-sheet block (§2.1); declared exceptions and the `EXCEPTION` status (§2.3, §3.3); sub-clause IDs with roll-up (§2.4, §3.4); `max_param` no longer tied to Nav2 (§3.2); a new `speed_field_bands` check (§3.2); a new `analytic` trust level; GAP reasons for unmatched patterns and skipped tests; a marker `trust=` argument; an AMR-style demo with two demo PRs (§7); AMR wording (§4). Decisions from the step 0 review are recorded inline.
+- **r3 (2026-12-20).** Open questions resolved: a failing check on an exception clause gives FAIL with a note; regressions are reported with per-evidence changes and the headline "N clauses regressed"; clause 5.1 added to the catalogue; demo PR 2 changed to 1.22 m/s.
+
+---
+
+## Goal
+
+A developer at an **AMR company** opens a pull request. Foretell collects the results of the team's **existing tests**, plus a few built-in config checks, and maps them to ISO 3691-4 clauses. It then does three things:
+
+1. Posts one PR comment saying which clauses passed, failed or have no evidence, and what changed since `main`.
+2. Blocks the merge if a clause fails.
+3. Produces a clause-by-clause evidence report (HTML + CSV + JSON) for the safety team.
+
+The simulation engine and change-impact analysis are **out of scope** for v0.1. Tests come from whatever the team already runs (pytest, launch_testing, colcon, gtest), via JUnit XML.
+
+**Scope:** AMRs only for now. `standard` and `robot.type` are extensible so that picking and sorting robots and other standards can come later, but v0.1 builds and tests only the AMR path with ISO 3691-4:2023.
+
+Wording rule everywhere (CLI output, comment, report): **"Pre-assessment evidence — not a certification."** Never say "compliant" or "certified". Use AMR terms: *protective field*, *field set*, *speed band*, *stopping distance*, *payload*, *witness test*.
+
+---
+
+## 1. Clause catalogue (package data)
+
+`foretell/data/iso3691_4_2023.yaml`. Use clause numbers and **short paraphrased topics only**. Do not copy any text from the standard, which is copyrighted.
+
+```yaml
+standard: ISO 3691-4:2023
+clauses:
+  - {id: "4.1",  topic: "General requirements", route: document}
+  - {id: "4.2",  topic: "Braking system", route: sim}
+  - {id: "4.3",  topic: "Speed control", route: config}
+  - {id: "4.4",  topic: "Automatic battery charging", route: hardware}
+  - {id: "4.5",  topic: "Load handling", route: hardware}
+  - {id: "4.6",  topic: "Steering", route: hardware}
+  - {id: "4.7",  topic: "Stability", route: hardware}
+  - {id: "4.8",  topic: "Protective devices incl. personnel detection", route: sim}
+  - {id: "4.9",  topic: "Operating modes", route: sim}
+  - {id: "4.10", topic: "Towing trailers", route: hardware}
+  - {id: "4.11", topic: "Safety-related control parts (PL)", route: document}
+  - {id: "4.12", topic: "Electromagnetic immunity", route: hardware}
+  - {id: "4.13", topic: "Conveyors", route: hardware}
+  - {id: "4.14", topic: "Warning systems", route: hardware}
+  - {id: "5.1",  topic: "Verification: general", route: document}
+  - {id: "5.2",  topic: "Verification: personnel detection tests", route: sim}
+  - {id: "5.3",  topic: "Verification: stability tests", route: hardware}
+  - {id: "5.4",  topic: "Verification: fitness for purpose", route: hardware}
+  - {id: "6",    topic: "Information for use", route: document}
+  - {id: "A",    topic: "Annex A: operating zones", route: document}
+```
+
+`route` is the normal way evidence is produced: `sim`, `config`, `hardware` or `document`.
+
+## 2. Project config in the customer repo: `foretell.yaml`
+
+Created by `foretell init`. The team fills it in once per robot model.
+
+```yaml
+standard: iso3691_4_2023
+robot:
+  model: "PalletRunner 600"
+  type: pallet_mover        # pallet_mover | tugger | cart_mover | forklift_amr | other
+  mass_kg: 280
+  max_payload_kg: 600
+  documented_max_speed_mps: {automatic: 1.2, manual: 0.5}   # from the technical file
+  source: "Technical file TF-02 §3.1"
+  safety_scanners: ["front: safety laser scanner, PLd", "rear: safety laser scanner, PLd"]
+results: ["build/test_results/**/*.xml"]     # JUnit XML globs
+block_on: [fail]                             # fail | gap
+clauses:
+  "4.2":
+    applies: true
+    evidence:
+      - test: "test_braking::test_stop_inside_field*"   # glob, see §2.2
+        trust: sim_only            # sim_only | analytic | hardware_witnessed | config
+      - config_check: speed_field_bands
+        file: config/safety_fields.yaml
+        speed_limit: robot.documented_max_speed_mps.automatic
+  "4.3":
+    applies: true
+    evidence:
+      - config_check: max_param
+        file: config/nav2_params.yaml        # any YAML or JSON file
+        key: controller_server.ros__parameters.FollowPath.max_vel_x
+        max: robot.documented_max_speed_mps.automatic
+  "4.8":
+    applies: true
+    evidence:
+      - test: "test_fields::*"
+        trust: sim_only
+  "4.9.4": {applies: true, exception: "Handled by site risk assessment per HD-01"}
+  "4.10": {applies: false, reason: "No towing function"}
+  "6":
+    applies: true
+    evidence:
+      - document: docs/technical_file.md
+        section: "3.1 Speeds"
+  "A": {applies: true, exception: "Operating zones prepared by site integrator per handover doc HD-01"}
+```
+
+### 2.1 `robot:` block
+
+It describes the robot the way its spec sheet does, and the report header shows all of it.
+
+- `model` (string, required) and `type` (required, one of `pallet_mover | tugger | cart_mover | forklift_amr | other`).
+- Optional fields: `mass_kg`, `max_payload_kg` (positive numbers); `documented_max_speed_mps` (a mapping from mode name to a positive number, normally `automatic` and `manual`); `source` (string); `safety_scanners` (a list of strings).
+- **References.** Wherever a number is expected in a config check (`max`, `speed_limit`), a string `robot.<dotted.path>` is resolved against this block when the config loads. If it doesn't resolve to a number, that is a validation error. The documented speed therefore lives in one place.
+- When `max` references `robot.*` and the check has no `source`, its source defaults to `robot.source`.
+
+### 2.2 Evidence items
+
+Each item has exactly one of these keys:
+
+- `test: <glob>` with optional `trust` (default `sim_only`). The glob is matched against `classname::name` from JUnit. It also matches when leading dotted parts of the classname are dropped: `test_braking::x` matches `tests.test_braking::x`, and `FieldTest::*` matches gtest/colcon `my_pkg.FieldTest::*`.
+- `config_check: max_param` with `file`, `key` (dotted path; numeric segments index lists), `max` (a number or a `robot.*` reference) and optional `source`. Trust is always `config`.
+- `config_check: speed_field_bands` with `file`, `speed_limit` (a number or a `robot.*` reference) and optional `source`. Trust is always `analytic`.
+- Config checks take no `trust` key; their trust is fixed.
+- `document: <path>` with optional `section`. It is listed, not verified.
+
+Trust levels: `sim_only`, `analytic` (a calculation, not a measurement), `hardware_witnessed`, `config`.
+
+### 2.3 Rules
+
+- Any catalogue clause not listed counts as `applies: true` with no evidence, so it shows as a **GAP**.
+- `applies: false` requires a `reason`, and cannot list evidence. `reason` is only valid with `applies: false`.
+- `exception: "<reason>"` (with `applies: true`) declares the clause as an exception, the way AMR spec sheets declare "ISO 3691-4 with exceptions". It cannot be combined with `applies: false`.
+- Tests can also be linked from code with a pytest marker, `@pytest.mark.clause("4.8")` or `@pytest.mark.clause("4.8", trust="analytic")`. Foretell's pytest plugin writes it to JUnit as a property. Non-pytest tests (gtest, launch_testing, colcon) can only be linked through `foretell.yaml`.
+- Marker-linked tests count as evidence for clauses not listed in `foretell.yaml`. On `applies: false` clauses they are ignored, and the report notes this.
+
+### 2.4 Sub-clause IDs
+
+Clause keys may be sub-clauses such as `4.9.4` or `4.8.2` even when the catalogue only lists the parent. Validation checks that the nearest catalogue ancestor exists (`4.9.4` → `4.9`). Sub-clauses get their own detail rows and roll up into the parent in the summary (§3.4). Markers may also name sub-clauses.
+
+### 2.5 Validation
+
+Every error is collected and shown at once, each with its path (e.g. `clauses."4.3".evidence[0].max: expected a number or robot.* reference`). Unknown keys are errors. Clause keys must be strings: an unquoted `4.10:` loads in YAML as the number 4.1, so the error says to quote it.
+
+## 3. Evaluation engine: `foretell evaluate`
+
+### 3.1 Inputs
+
+Parse JUnit XML with stdlib `xml.etree`. It must handle pytest, gtest, launch_testing and colcon output. `<error>` and `<failure>` both count as failed. `<skipped>` counts as no evidence.
+
+### 3.2 Built-in config checks
+
+**`max_param`**: reads any YAML or JSON file, looks up a dotted key path and compares the value to `max`. A missing file or key is a FAIL that names which one is missing. The failure message reads like "configured speed 1.3 exceeds documented max 1.2 (Technical file TF-02 §3.1)". The demo uses a Nav2 params file as one example, but nothing is tied to Nav2.
+
+**`speed_field_bands`** (for clauses 4.2 and 4.8): the safety laser scanner switches between protective field sets according to speed. The input is a simple YAML export of the scanner config:
+
+```yaml
+# config/safety_fields.yaml
+response_time_s: 0.12        # scanner + safety controller
+brake_engage_s: 0.08
+decel_at_max_payload_mps2: 0.70
+tolerance_m: 0.05            # measurement tolerance added to the required distance
+bands:
+  - {v_max: 0.3, stop_field_m: 0.35}
+  - {v_max: 0.8, stop_field_m: 0.80}
+  - {v_max: 1.2, stop_field_m: 1.35}
+```
+
+It checks:
+1. **Coverage.** This uses the *documented* max speed (`speed_limit`), not the configured speed. Configured speed going past the documented max is the job of the `max_param` check on 4.3, so each failure has a single cause. The speed bands are contiguous from 0 up to `speed_limit`, with no speed left without a protective field. Each band covers the speeds above the previous band's `v_max` (or above 0) up to its own `v_max`. The highest `v_max` must be ≥ `speed_limit`. Failure names the uncovered range, e.g. "no protective field covers 1.2–1.3 m/s".
+2. **Stopping distance per band**, at the band's `v_max`: required = v·(response_time_s + brake_engage_s) + v²/(2·decel) + tolerance_m, and required ≤ stop_field_m.
+
+It reports the margin (stop_field_m − required) for each band and says which band fails. Its trust is `analytic`, so a pass still gives NEEDS_HARDWARE ("confirm with a physical stopping test").
+
+### 3.3 Clause status
+
+Rules are applied top to bottom, and the first match wins:
+
+| Status | Rule |
+|---|---|
+| `N/A` | `applies: false`, with the reason shown |
+| `FAIL` | any linked test or check failed. This includes exception clauses, which get the note "clause declared as exception; linked test failed": a declared exception never hides a real failure |
+| `EXCEPTION` | `exception:` declared, with its reason shown |
+| `GAP` | applies, but no usable evidence: none linked; or every test pattern matched no tests ("pattern matched no tests"); or every linked test was skipped ("all linked tests skipped") |
+| `DOC` | only document evidence (listed, not verified) |
+| `NEEDS_HARDWARE` | passed, and all non-document evidence is `sim_only` or `analytic`, and either the route is `sim` or all of it is `analytic`. Shows "needs hardware witness test" |
+| `PASS` | evidence exists and all of it passed |
+
+Warnings such as "pattern matched no tests" are shown on the clause even when other evidence decides its status.
+
+### 3.4 Sub-clause roll-up
+
+A catalogue clause's summary status is the worst of its own status and its sub-clauses' statuses. The order, worst first, is FAIL > GAP > NEEDS_HARDWARE > DOC > PASS > EXCEPTION > N/A. If the parent has no entry and no marker evidence of its own, but has sub-clauses, its own status is left out of the roll-up rather than counted as a GAP. Detail rows show each sub-clause separately.
+
+### 3.5 Baseline diff, outputs, exit code
+
+1. **Diff against the baseline.** Read `.foretell/baseline.json` (the last report from `main`) and list the clauses whose status changed, e.g. `4.2 NEEDS_HARDWARE → FAIL`. For each, also list the evidence items whose result changed, e.g. `speed_field_bands: pass → fail (no protective field covers 1.2–1.3 m/s)`. A change to a worse status is a **regression**, using the roll-up order in §3.4. If there is no baseline, say so.
+2. Write `foretell-report/report.json`, `report.csv`, `report.html` and `comment.md`.
+3. Exit codes: 1 if any clause (summary or sub-clause) has a status in `block_on` (`fail` → FAIL, `gap` → GAP), otherwise 0.
+
+## 4. Evidence report (static HTML, a single file, light theme)
+
+- **Header:** the whole robot block (model, type, mass, payload, documented speeds with source, safety scanners), standard, commit SHA, branch, date, Foretell version, and the "Pre-assessment evidence — not a certification" banner. If any exceptions are declared, a line reads "Declared with exceptions: 4.9.4, A", the way spec sheets do.
+- **Summary chips:** counts of PASS, FAIL, NEEDS_HARDWARE, DOC, GAP, EXCEPTION and N/A.
+- **Changes since main:** the clauses whose status changed.
+- **Clause table:** clause, topic, route, status, evidence count and trust level. Sub-clauses appear as indented rows under their parent.
+  - Click a row to expand it: each evidence item with test name, duration, failure message, file links, the config value vs its limit with the source document, the speed-band table (v_max, protective field, required stopping distance, margin), document references, and exception or N/A reasons.
+- **CSV:** one row per evidence item (clause, topic, status, evidence type, name, result, trust, source). It must open cleanly in Excel (UTF-8 with BOM), because certifiers work in Excel.
+- Use Jinja2 for the template. No JS framework; a little vanilla JS for expanding rows is fine.
+
+## 5. PR gate (GitHub Action)
+
+Ship `action.yml` as a composite action, plus an example workflow:
+
+```yaml
+on: pull_request
+jobs:
+  foretell:
+    runs-on: [self-hosted]          # customer's own machine; ubuntu-latest for the demo
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: <team's own test command producing JUnit XML>
+        continue-on-error: true
+      - uses: ./                    # foretell action
+      - uses: actions/upload-artifact@v4
+        with: {name: foretell-report, path: foretell-report/}
+```
+
+- **One sticky PR comment,** updated in place rather than reposted. Find it by a hidden marker `<!-- foretell -->`.
+- **Comment content:**
+  - headline: "N clauses regressed" when there are regressions against main, otherwise "N clauses failing" or "No failing clauses"
+  - changes since main: the status change plus the evidence that changed, e.g. `speed_field_bands: pass → fail (no protective field covers 1.2–1.3 m/s)`
+  - failing clauses with the first failure line
+  - the number of gaps
+  - a link to the report artifact
+  - the not-a-certification line
+- The job fails, and so blocks the merge, when the exit code is 1.
+- A separate workflow runs on push to `main` and runs `foretell baseline update`, which commits `.foretell/baseline.json` with `[skip ci]` in the commit message.
+- The code never leaves the runner, and there are no external calls.
+
+## 6. CLI
+
+```
+foretell init                 # writes foretell.yaml template from the catalogue
+foretell evaluate             # steps in §3, writes foretell-report/
+foretell baseline update      # copy report.json -> .foretell/baseline.json
+foretell catalogue            # print clauses and routes
+```
+
+Use `argparse`. Dependencies: `pyyaml` and `jinja2`. Python 3.10+.
+
+## 7. Demo repo (`../foretell-demo-amr`)
+
+A separate small repo, laid out like a real AMR company's repo, that shows the full flow:
+
+- Robot: **PalletRunner 600** pallet mover, 600 kg payload, front and rear safety laser scanners (PLd), documented max speed 1.2 m/s automatic and 0.5 m/s manual.
+- `config/nav2_params.yaml` with `max_vel_x: 1.0` (one example of a navigation config).
+- `config/safety_fields.yaml` as in §3.2.
+- `docs/technical_file.md` holding the documented speeds (TF-02 §3.1).
+- Team tests:
+  - `tests/test_braking.py`: the illustrative stand-in. It computes stopping distance analytically, `d = v·t_react + v²/(2·a)`, with payload 600 kg, `a ≈ 0.70 m/s²`, `t_react ≈ 0.2 s` and a protective field of 1.35 m. It is marked `clause("4.2")` and `clause("4.8")`.
+  - `tests/test_fields.py`: a simple field-geometry check.
+  - `tests/test_modes.py`: checks the manual-mode speed limit and links to 4.9.
+- `foretell.yaml`: 4.10 (towing) is `applies: false`. Annex A is an exception handled by the integrator. `speed_field_bands` is linked to 4.2 and 4.8.
+- **Demo PR 1:** raise `max_vel_x` and `documented_max_speed_mps.automatic` to 1.3 without adding a field band. Expected:
+  - `speed_field_bands` fails: no protective field covers 1.2–1.3 m/s.
+  - `test_braking` fails at 1.3 m/s (needs ~1.47 m vs a 1.35 m field).
+  - 4.2 and 4.8 go to FAIL against the baseline, and the merge is blocked.
+- **Demo PR 2:** raise only `max_vel_x` from 1.0 to 1.22 and leave the documented max at 1.2. Expected:
+  - 4.3 FAILS: configured 1.22 exceeds the documented 1.2 (TF-02 §3.1).
+  - `test_braking` passes: 0.244 + 1.063 ≈ 1.31 m, inside the 1.35 m field. It reads the configured `max_vel_x`, because teams test the config they actually ship.
+  - `speed_field_bands` passes: it checks coverage up to the documented max, and overspeed is the job of the 4.3 check.
+  - This isolates "config drifted past the documentation" without a special-case test.
+
+Say clearly in the README that the braking test is an illustrative stand-in, not Foretell's simulation engine.
+
+## 8. Acceptance criteria
+
+- [ ] `foretell evaluate` on the demo repo at 1.0 m/s gives no FAIL clauses and exits 0.
+- [ ] Demo PR 1: 4.2 and 4.8 FAIL, exit 1, and the comment headline reads "2 clauses regressed", with both status changes and the evidence that changed.
+- [ ] Demo PR 2 (1.22 m/s): only 4.3 FAILS, with the configured-vs-documented message; 4.2 and 4.8 unchanged; exit 1.
+- [ ] Clauses with no evidence show as GAP. N/A clauses show their reason. Exceptions show as EXCEPTION, and the header lists them.
+- [ ] HTML opens offline as a single file. CSV opens in Excel with correct columns.
+- [ ] The sticky comment updates rather than duplicating on a second push.
+- [ ] No text from the standard is anywhere in the repo, and "certified" or "compliant" appears nowhere in output.
+- [ ] Unit tests cover the JUnit parsing, the status rules (one test per status), both config checks, sub-clause roll-up and the baseline diff.
+
+## Out of scope for v0.1
+- Simulation engine and Gazebo or Nav2 adapters
+- Change-impact analysis
+- Document AI
+- Field incidents
+- Web dashboard and auth
+- Standards other than ISO 3691-4, and robot categories other than AMRs (the schema stays extensible)
+
+## Resolved questions (r3)
+1. A failing linked test or check on an exception clause gives FAIL, with the note "clause declared as exception; linked test failed".
+2. The demo baseline for 4.2 and 4.8 is NEEDS_HARDWARE, so PR 1 shows `NEEDS_HARDWARE → FAIL`. That is the honest result, because simulation or a calculation is not a hardware test. The comment makes the regression obvious through its headline and the per-evidence changes.
+3. 5.1 is added to the catalogue.
+4. `test_braking` reads the configured `max_vel_x`. Demo PR 2 uses 1.22 m/s.

@@ -1,0 +1,23 @@
+# Clause numbers and short paraphrased topics only. No text from the standard.
+standard: ISO 3691-4:2023
+clauses:
+  - {id: "4.1",  topic: "General requirements", route: document}
+  - {id: "4.2",  topic: "Braking system", route: sim}
+  - {id: "4.3",  topic: "Speed control", route: config}
+  - {id: "4.4",  topic: "Automatic battery charging", route: hardware}
+  - {id: "4.5",  topic: "Load handling", route: hardware}
+  - {id: "4.6",  topic: "Steering", route: hardware}
+  - {id: "4.7",  topic: "Stability", route: hardware}
+  - {id: "4.8",  topic: "Protective devices incl. personnel detection", route: sim}
+  - {id: "4.9",  topic: "Operating modes", route: sim}
+  - {id: "4.10", topic: "Towing trailers", route: hardware}
+  - {id: "4.11", topic: "Safety-related control parts (PL)", route: document}
+  - {id: "4.12", topic: "Electromagnetic immunity", route: hardware}
+  - {id: "4.13", topic: "Conveyors", route: hardware}
+  - {id: "4.14", topic: "Warning systems", route: hardware}
+  - {id: "5.1",  topic: "Verification: general", route: document}
+  - {id: "5.2",  topic: "Verification: personnel detection tests", route: sim}
+  - {id: "5.3",  topic: "Verification: stability tests", route: hardware}
+  - {id: "5.4",  topic: "Verification: fitness for purpose", route: hardware}
+  - {id: "6",    topic: "Information for use", route: document}
+  - {id: "A",    topic: "Annex A: operating zones", route: document}
