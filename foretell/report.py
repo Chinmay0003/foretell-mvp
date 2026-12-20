@@ -15,6 +15,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 
 from . import DISCLAIMER
 from . import format as fmt
+from .checks import round_down, round_up
 from .engine import Report
 
 COMMENT_MARKER = "<!-- foretell -->"
@@ -108,7 +109,8 @@ def render_csv(d: dict, delimiter: str = ",") -> str:
 _env = Environment(loader=PackageLoader("foretell", "templates"), autoescape=select_autoescape(["html", "j2"]),
                    trim_blocks=True, lstrip_blocks=True)
 _env.filters.update(num=fmt.num, unit=fmt.unit, metres=fmt.metres, seconds=fmt.seconds,
-                    date=fmt.date_display, sha=fmt.short_sha)
+                    date=fmt.date_display, sha=fmt.short_sha,
+                    ceil2=lambda x: f"{round_up(x):.2f}", floor2=lambda x: f"{round_down(x):.2f}")
 
 
 def _tightest_band(ev: dict) -> int | None:
@@ -146,6 +148,7 @@ def html_view(d: dict, file_url_base: str | None = None) -> dict[str, Any]:
         "trust_legend": fmt.TRUST_LEGEND,
         "tightest": tightest,
         "file_url_base": file_url_base.rstrip("/") if file_url_base else None,
+        "fixes": {c["id"]: [f for ev in c["evidence"] for f in (ev["details"].get("fixes") or [])] for c in clauses},
         "change_line": lambda ch: fmt.evidence_change_line(ch, short=False),
         "review_line": fmt.review_line,
         "status_change": fmt.status_change,
@@ -176,7 +179,9 @@ def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
     else:
         headline = "✅ No failing clauses"
     if blocked:
-        headline += " · merge blocked"
+        # Foretell can't tell whether branch protection makes this check required, so it doesn't
+        # claim the merge is blocked.
+        headline += " · Foretell check failed"
 
     robot = d["robot"]
     meta = f"{robot['model']} · {d['standard']['name']} · commit `{fmt.short_sha(d['run'].get('commit'))}`"
@@ -198,29 +203,19 @@ def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
         if len(items) > cap:
             lines.append(f"- …and {len(items) - cap} more in the report")
 
-    reg_items: list[str] = []
+    # Group clauses that share the same evidence changes (spec §4.4); the report keeps them separate.
+    groups: dict[tuple, list[dict]] = {}
     for ch in regressions:
-        topic = rows.get(ch["clause"], {}).get("topic", "")
-        reg_items.append(f"- **{ch['clause']}** {topic}: {fmt.status_change(ch['before'], ch['after'])}")
-        evs = ch["evidence_changes"]
-        for ec in evs[:5]:
-            reg_items.append(f"  - {fmt.evidence_change_line(ec)}")
-        if len(evs) > 5:
-            reg_items.append(f"  - …and {len(evs) - 5} more evidence changes")
-    # Cap regressions by clause, not by line.
-    if regressions:
+        ev_key = tuple((e["key"], e["before"], e["after"], e["message"]) for e in ch["evidence_changes"])
+        groups.setdefault(ev_key or ("no-evidence-change", ch["clause"]), []).append(ch)
+    if groups:
         lines.append("")
         lines.append("**Regressed since main**")
-        kept, clauses_shown = [], 0
-        for item in reg_items:
-            if item.startswith("- "):
-                clauses_shown += 1
-                if clauses_shown > 10:
-                    break
-            kept.append(item)
-        lines.extend(kept)
-        if len(regressions) > 10:
-            lines.append(f"- …and {len(regressions) - 10} more in the report")
+        group_list = list(groups.values())
+        for chs in group_list[:10]:
+            lines.extend(_regression_entry(chs, rows))
+        if len(group_list) > 10:
+            lines.append(f"- …and {len(group_list) - 10} more in the report")
 
     title_fail = "Still failing" if d["baseline"]["found"] else "Failing"
     section(title_fail, [f"- **{c['id']}** {c['topic']}: {fmt.first_failure(c)}" for c in still_failing])
@@ -234,6 +229,37 @@ def _comment_lines(d: dict, report_url: str | None, cap: int) -> list[str]:
     lines.append(f"📄 {link} (HTML, CSV for Excel, JSON)  ")
     lines.append(f"_{DISCLAIMER}_")
     return lines
+
+
+def _fixes_for(row: dict | None, ev_key: str) -> list[str]:
+    for ev in (row or {}).get("evidence", []):
+        if ev["key"] == ev_key:
+            return list(ev["details"].get("fixes") or [])
+    return []
+
+
+def _regression_entry(chs: list[dict], rows: dict[str, dict]) -> list[str]:
+    transitions = {(c["before"], c["after"]) for c in chs}
+    if len(transitions) == 1:
+        names = " · ".join(f"**{c['clause']}** {fmt.short_topic(rows.get(c['clause'], {}).get('topic', ''))}" for c in chs)
+        out = [f"- {names}: {fmt.status_change(chs[0]['before'], chs[0]['after'])}"]
+    else:
+        out = ["- " + " · ".join(
+            f"**{c['clause']}** {fmt.short_topic(rows.get(c['clause'], {}).get('topic', ''))} "
+            f"({fmt.status_change(c['before'], c['after'])})" for c in chs)]
+    evs = chs[0]["evidence_changes"]
+    for ec in evs[:5]:
+        out.append(f"  - {fmt.evidence_change_line(ec)}")
+    if len(evs) > 5:
+        out.append(f"  - …and {len(evs) - 5} more evidence changes")
+    fixes: list[str] = []
+    for ec in evs:
+        if ec["after"] == "fail":
+            for f in _fixes_for(rows.get(chs[0]["clause"]), ec["key"]):
+                if f not in fixes:
+                    fixes.append(f)
+    out.extend(f"  - {f}" for f in fixes)
+    return out
 
 
 def render_comment(d: dict, report_url: str | None = None) -> str:

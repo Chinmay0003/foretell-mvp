@@ -66,6 +66,8 @@
   table.bands td.n { text-align: right; font-variant-numeric: tabular-nums; }
   table.bands tr.tightest td { background: #fff4e0; font-weight: 600; }
   table.bands tr.bad td { background: var(--fail-bg); color: var(--fail); font-weight: 600; }
+  .fix { color: #1f4f8a; font-weight: 600; font-size: 12.5px; margin-top: 4px; }
+  li.fix { list-style: "→ "; }
   .legend { margin-top: 10px; font-size: 12.5px; color: var(--muted); }
   .legend dt { display: inline; font-weight: 600; color: var(--ink); }
   .legend dd { display: inline; margin: 0 0 0 4px; }
@@ -127,7 +129,7 @@
     {% endfor %}
   </div>
   <p class="muted">{{ d.summary.values()|sum }} clauses in {{ d.standard.name }}. Counts are per clause, with sub-clauses rolled up into their parent.
-  {% if d.exit_code == 1 %}<b style="color:var(--fail)">Merge blocked:</b> a clause status is in block_on ({{ d.block_on|join(', ') }}).{% endif %}</p>
+  {% if d.exit_code == 1 %}<b style="color:var(--fail)">Foretell check failed:</b> a clause status is in block_on ({{ d.block_on|join(', ') }}).{% endif %}</p>
 </section>
 
 <section>
@@ -140,7 +142,8 @@
   {% for ch in regressions %}
   <div class="box regress">
     <b>{{ ch.clause }}</b> {{ topics.get(ch.clause, '') }}: {{ status(ch.before) }} → {{ status(ch.after) }}
-    {% if ch.evidence_changes %}<ul>{% for ec in ch.evidence_changes %}<li>{{ change_line(ec) }}</li>{% endfor %}</ul>{% endif %}
+    {% if ch.evidence_changes %}<ul>{% for ec in ch.evidence_changes %}<li>{{ change_line(ec) }}</li>{% endfor %}
+    {% for f in fixes.get(ch.clause, []) %}<li class="fix">{{ f }}</li>{% endfor %}</ul>{% endif %}
   </div>
   {% endfor %}
   {% endif %}
@@ -215,7 +218,7 @@
               <div class="kv">response time {{ ev.details.response_time_s|seconds }} · brake engage {{ ev.details.brake_engage_s|seconds }} · deceleration at max payload {{ ev.details.decel_at_max_payload_mps2|unit('m/s²') }} · tolerance {{ ev.details.tolerance_m|unit('m') }}</div>
               {% set tb = tightest.get(ev.key ~ '@' ~ c.id) %}
               <table class="bands">
-                <thead><tr><th>Speed band</th><th>Speed range</th><th>Protective field</th><th>Required stopping distance</th><th>Margin</th><th>OK</th></tr></thead>
+                <thead><tr><th>Speed band</th><th>Speed range</th><th>Protective field</th><th>Required stopping distance</th><th>Margin</th><th>OK</th><th>Field supports up to</th></tr></thead>
                 <tbody>
                 {% for b in ev.details.bands %}
                 <tr class="{% if not b.ok %}bad{% elif b.band == tb %}tightest{% endif %}">
@@ -225,18 +228,21 @@
                   <td class="n">{{ b.required_m|metres }}</td>
                   <td class="n">{{ b.margin_m|metres }}</td>
                   <td>{{ 'yes' if b.ok else 'NO' }}</td>
+                  <td class="n">{{ b.max_supported_speed_mps|floor2 }} m/s</td>
                 </tr>
                 {% endfor %}
                 {% for g in ev.details.gaps %}
                 <tr class="bad gap">
                   <td>none</td>
                   <td>{{ g['from']|num }}–{{ g['to']|unit('m/s') }}</td>
-                  <td colspan="3">no protective field covers this speed range</td>
+                  <td colspan="3">no protective field covers this speed range; a new field set needs ≥ {{ g.min_stop_field_m|ceil2 }} m</td>
                   <td>NO</td>
+                  <td></td>
                 </tr>
                 {% endfor %}
                 </tbody>
               </table>
+              {% for f in ev.details.fixes %}<div class="fix">{{ f }}</div>{% endfor %}
               {% endif %}
             {% elif ev.kind == 'document' %}
               <div>{{ filelink(ev.details.path) }}{% if ev.details.section %} · section {{ ev.details.section }}{% endif %}</div>

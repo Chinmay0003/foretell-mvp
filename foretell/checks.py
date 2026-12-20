@@ -8,6 +8,7 @@ whose message says what is wrong.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -106,16 +107,37 @@ class BandResult:
     required_m: float
     margin_m: float
     ok: bool
+    max_supported_speed_mps: float  # highest speed this band's protective field supports
 
     def to_dict(self) -> dict[str, Any]:
         return {"band": self.index, "v_min": self.v_min, "v_max": self.v_max,
                 "stop_field_m": self.stop_field_m, "required_m": round(self.required_m, 4),
-                "margin_m": round(self.margin_m, 4), "ok": self.ok}
+                "margin_m": round(self.margin_m, 4), "ok": self.ok,
+                "max_supported_speed_mps": round(self.max_supported_speed_mps, 4)}
 
 
 def required_stopping_distance(v: float, response_s: float, brake_s: float, decel: float, tolerance: float) -> float:
     """v·(response + brake engage) + v²/(2·decel) + tolerance."""
     return v * (response_s + brake_s) + v * v / (2 * decel) + tolerance
+
+
+def max_speed_for_field(field_m: float, response_s: float, brake_s: float, decel: float, tolerance: float) -> float:
+    """Highest v with required_stopping_distance(v) <= field_m: solves v²/(2a) + v·T + tol = field for v."""
+    budget = field_m - tolerance
+    if budget <= 0:
+        return 0.0
+    t = response_s + brake_s
+    return decel * (-t + math.sqrt(t * t + 2 * budget / decel))
+
+
+def round_up(x: float, step: float = 0.01) -> float:
+    """Round a distance up to the next step: suggested fields are never too small."""
+    return math.ceil(x / step - 1e-9) * step
+
+
+def round_down(x: float, step: float = 0.01) -> float:
+    """Round a speed down: suggested speeds are never too high."""
+    return math.floor(x / step + 1e-9) * step
 
 
 def coverage_gaps(intervals: list[tuple[float, float]], limit: float) -> list[tuple[float, float]]:
@@ -200,7 +222,7 @@ def run_speed_field_bands(check: SpeedFieldBandsCheck, root: str | Path) -> Chec
     root = Path(root)
     details: dict[str, Any] = {"file": check.file, "speed_limit": check.speed_limit,
                                "speed_limit_ref": check.speed_limit_ref, "source": check.source,
-                               "gaps": [], "bands": []}
+                               "gaps": [], "bands": [], "fixes": []}
     data, error = _load_data_file(root, check.file)
     if error is not None:
         return CheckResult("fail", error, details)
@@ -211,24 +233,43 @@ def run_speed_field_bands(check: SpeedFieldBandsCheck, root: str | Path) -> Chec
     for k in ("response_time_s", "brake_engage_s", "decel_at_max_payload_mps2", "tolerance_m"):
         details[k] = params[k]
 
+    phys = (params["response_time_s"], params["brake_engage_s"], params["decel_at_max_payload_mps2"],
+            params["tolerance_m"])
     band_results: list[BandResult] = []
     for idx, lo, hi, field_m in params["bands"]:
-        req = required_stopping_distance(hi, params["response_time_s"], params["brake_engage_s"],
-                                         params["decel_at_max_payload_mps2"], params["tolerance_m"])
+        req = required_stopping_distance(hi, *phys)
         margin = field_m - req
-        band_results.append(BandResult(idx, lo, hi, field_m, req, margin, margin >= -EPS))
+        band_results.append(BandResult(idx, lo, hi, field_m, req, margin, margin >= -EPS,
+                                       max_speed_for_field(field_m, *phys)))
     details["bands"] = [b.to_dict() for b in band_results]
 
     gaps = coverage_gaps([(b.v_min, b.v_max) for b in band_results], check.speed_limit)
-    details["gaps"] = [{"from": round(a, 4), "to": round(b, 4)} for a, b in gaps]
-
-    failures = [f"no protective field covers {_g(round(a, 4))}–{_g(round(b, 4))} m/s" for a, b in gaps]
+    covered_top = max(b.v_max for b in band_results)
+    details["gaps"] = []
+    failures: list[str] = []
+    fixes: list[str] = []
+    for a, b in gaps:
+        a, b = round(a, 4), round(b, 4)
+        # The field needed for a new field set covering this range is set by its top speed.
+        need = required_stopping_distance(b, *phys)
+        details["gaps"].append({"from": a, "to": b, "min_stop_field_m": round(need, 4)})
+        failures.append(f"no protective field covers {_g(a)}–{_g(b)} m/s")
+        fix = f"Fix: add a field set for {_g(a)}–{_g(b)} m/s with stop field ≥ {round_up(need):.2f} m"
+        if a >= covered_top - EPS:  # gap at the top: lowering the max speed also closes it
+            fix += f", or keep max speed ≤ {_g(a)} m/s"
+        fixes.append(fix)
     for b in band_results:
         if not b.ok:
             failures.append(
                 f"band {b.index} ({_g(b.v_min)}–{_g(b.v_max)} m/s): required stopping distance "
                 f"{b.required_m:.3f} m exceeds protective field {b.stop_field_m:g} m "
                 f"— margin {b.margin_m:.3f} m")
+            fixes.append(
+                f"Fix: band {b.index}'s {b.stop_field_m:g} m field supports up to "
+                f"{round_down(b.max_supported_speed_mps):.2f} m/s; lower its v_max to ≤ "
+                f"{round_down(b.max_supported_speed_mps):.2f} m/s or enlarge the stop field to ≥ "
+                f"{round_up(b.required_m):.2f} m")
+    details["fixes"] = fixes
     if failures:
         return CheckResult("fail", "; ".join(failures), details)
 

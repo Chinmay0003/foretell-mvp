@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
+
+# Runner boilerplate at the start of a failure line (comment only; the report keeps the full text).
+_RUNNER_PREFIX = re.compile(r"^(?:E\s+)?(?:AssertionError:\s*|assert\s+|Failure:\s*|Failed:\s*|FAILED:?\s+)", re.I)
 
 TRUST_LEGEND = (
     ("analytic", "calculated from declared values, not measured"),
@@ -72,6 +76,22 @@ def short_test_name(test_id: str) -> str:
     return f"{classname.rsplit('.', 1)[-1]}::{name}"
 
 
+def clean_failure_line(msg: str) -> str:
+    """'AssertionError: stopping distance 1.467 m ...' -> 'stopping distance 1.467 m ...'."""
+    cleaned = msg.strip()
+    while True:
+        new = _RUNNER_PREFIX.sub("", cleaned, count=1).strip()
+        if new == cleaned:
+            break
+        cleaned = new
+    return cleaned or msg.strip()
+
+
+def short_topic(topic: str) -> str:
+    """'Protective devices incl. personnel detection' -> 'Protective devices' (comment only)."""
+    return re.split(r" incl\. | \(", topic, maxsplit=1)[0]
+
+
 def evidence_name(ev: dict[str, Any], short: bool = False) -> str:
     if ev.get("kind") == "test" and short and ev.get("outcome") != "no_match":
         return short_test_name(ev["name"])
@@ -86,6 +106,8 @@ def evidence_change_line(ch: dict[str, Any], short: bool = True) -> str:
     before = ch["before"] or "new"
     after = ch["after"] or "removed"
     msg = (ch.get("message") or "").strip()
+    if short and ch["key"].startswith("test:"):
+        msg = clean_failure_line(msg)
     return f"{name}: {before} → {after}" + (f" — {msg}" if msg else "")
 
 
@@ -107,7 +129,10 @@ def review_line(item: dict[str, Any]) -> str:
 def first_failure(row: dict[str, Any]) -> str:
     for ev in row.get("evidence", []):
         if ev.get("outcome") == "fail":
-            return f"{evidence_name(ev, short=True)} — {ev.get('message') or 'failed'}"
+            msg = ev.get("message") or "failed"
+            if ev.get("kind") == "test":
+                msg = clean_failure_line(msg)
+            return f"{evidence_name(ev, short=True)} — {msg}"
     return ""
 
 

@@ -97,7 +97,8 @@ def test_report_json_has_per_evidence_details(tmp_path):
     sfb = next(e for e in next(c for c in d["clauses"] if c["id"] == "4.2")["evidence"] if e["kind"] == "speed_field_bands")
     assert sfb["outcome"] == "pass" and sfb["trust"] == "analytic"
     assert [b["band"] for b in sfb["details"]["bands"]] == [1, 2, 3]
-    assert set(sfb["details"]["bands"][0]) == {"band", "v_min", "v_max", "stop_field_m", "required_m", "margin_m", "ok"}
+    assert set(sfb["details"]["bands"][0]) == {"band", "v_min", "v_max", "stop_field_m", "required_m", "margin_m", "ok",
+                                                "max_supported_speed_mps"}
     assert d["run"] == {"generated_at": "2026-12-20T12:00:00+00:00", "commit": "abc123", "branch": "feature/speed"}
 
 

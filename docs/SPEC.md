@@ -24,6 +24,7 @@ Save this file in your repo as `docs/SPEC.md`, then start Claude Code with:
 - **r3 (2026-12-20).** Open questions resolved: a failing check on an exception clause gives FAIL with a note; regressions are reported with per-evidence changes and the headline "N clauses regressed"; clause 5.1 added to the catalogue; demo PR 2 changed to 1.22 m/s.
 - **r4 (2026-12-20).** Annexes B–E added; exit code 2 for missing or unreadable test results; optional `v_min` and overlapping speed bands; the diff ignores run metadata; per-evidence results in report.json; deterministic ordering.
 - **r5 (2026-12-20).** "Needs review: applicability changed"; a listed document that is missing gives GAP; flaky-test note; step 3 report requirements (§4); demo gets document evidence for 4.7 and 4.12.
+- **r6 (2026-12-20).** Comment groups clauses with identical evidence changes; calculated fixes for `speed_field_bands`; runner prefixes stripped from failure lines in the comment; the headline says "Foretell check failed", not "merge blocked".
 
 ---
 
@@ -196,7 +197,11 @@ It checks:
    - Bands may overlap, because scanners switch field sets with hysteresis. Only uncovered gaps fail, and the message names the gap, e.g. "no protective field covers 0.8–0.9 m/s". That includes a gap at the top: "no protective field covers 1.2–1.3 m/s".
 2. **Stopping distance per band**, at the band's `v_max`: required = v·(response_time_s + brake_engage_s) + v²/(2·decel) + tolerance_m, and required ≤ stop_field_m.
 
-It reports the margin (stop_field_m − required) for each band and says which band fails. Its trust is `analytic`, so a pass still gives NEEDS_HARDWARE ("confirm with a physical stopping test").
+It reports the margin (stop_field_m − required) for each band and says which band fails.
+
+**Suggested fixes**, calculated by the tool (not AI), are given in the JSON details, the comment and the report. Distances are rounded up and speeds rounded down, so a suggestion is never unsafe through rounding.
+- **Uncovered speed range:** the minimum stop field for a new field set, i.e. the required distance at the top of the range (`gaps[].min_stop_field_m`). Example: "Fix: add a field set for 1.2–1.3 m/s with stop field ≥ 1.52 m, or keep max speed ≤ 1.2 m/s". The max-speed option is only offered for a gap at the top.
+- **Band whose field is too short:** the highest speed its current field supports, from solving the stopping-distance formula for v (`bands[].max_supported_speed_mps`, given for every band). With the demo values, the 1.35 m top field supports up to about 1.21 m/s. Its trust is `analytic`, so a pass still gives NEEDS_HARDWARE ("confirm with a physical stopping test").
 
 ### 3.3 Clause status
 
@@ -284,7 +289,7 @@ The engine's full result (§3.6).
 
 15 lines or fewer when nothing regressed:
 - the headline;
-- regressed clauses, each with its evidence changes, one line each;
+- regressed clauses, each with its evidence changes, one line each. Clauses with the same set of evidence changes share one entry, e.g. `**4.2** Braking system · **4.8** Protective devices: NEEDS_HARDWARE → FAIL`; the report still shows each clause separately. Calculated fixes follow the evidence lines. Runner prefixes such as "AssertionError:", "assert" or "Failure:" are stripped from failure lines in the comment only;
 - needs review;
 - one line of GAP and NEEDS_HARDWARE counts;
 - a link to the report artifact;
@@ -311,13 +316,13 @@ jobs:
 
 - **One sticky PR comment,** updated in place rather than reposted. Find it by a hidden marker `<!-- foretell -->`.
 - **Comment content:**
-  - headline: "N clauses regressed" when there are regressions against main, otherwise "N clauses failing" or "No failing clauses"
+  - headline: "N clauses regressed" when there are regressions against main, otherwise "N clauses failing" or "No failing clauses". When the exit code is 1 it adds "· Foretell check failed", never "merge blocked": Foretell can't know whether branch protection makes the check required
   - changes since main: the status change plus the evidence that changed, e.g. `speed_field_bands: pass → fail (no protective field covers 1.2–1.3 m/s)`
   - failing clauses with the first failure line
   - the number of gaps
   - a link to the report artifact
   - the not-a-certification line
-- The job fails, and so blocks the merge, when the exit code is 1.
+- The job fails when the exit code is 1. It blocks the merge only if the check is required in the repo's branch protection; the README explains how to set that up.
 - A separate workflow runs on push to `main` and runs `foretell baseline update`, which commits `.foretell/baseline.json` with `[skip ci]` in the commit message.
 - The code never leaves the runner, and there are no external calls.
 

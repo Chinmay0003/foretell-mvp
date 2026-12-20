@@ -59,18 +59,23 @@ def test_comment_baseline_no_baseline(scenarios):
 
 def test_comment_pr1(scenarios):
     c = render_comment(scenarios["pr1"].to_dict(), report_url="https://example.invalid/artifact/1")
-    assert "### ❌ 2 clauses regressed · merge blocked" in c
-    assert "- **4.2** Braking system: NEEDS_HARDWARE → FAIL" in c
-    assert "- **4.8** Protective devices incl. personnel detection: NEEDS_HARDWARE → FAIL" in c
-    assert c.count("  - speed_field_bands: pass → fail — no protective field covers 1.2–1.3 m/s") == 2
-    assert c.count("  - test_braking::test_stop_inside_field: pass → fail — AssertionError: stopping distance 1.467 m") == 2
+    assert "### ❌ 2 clauses regressed · Foretell check failed" in c
+    assert "merge blocked" not in c.lower()
+    expected = (
+        "**Regressed since main**\n"
+        "- **4.2** Braking system · **4.8** Protective devices: NEEDS_HARDWARE → FAIL\n"
+        "  - speed_field_bands: pass → fail — no protective field covers 1.2–1.3 m/s\n"
+        "  - test_braking::test_stop_inside_field: pass → fail — stopping distance 1.467 m exceeds field 1.35 m\n"
+        "  - Fix: add a field set for 1.2–1.3 m/s with stop field ≥ 1.52 m, or keep max speed ≤ 1.2 m/s\n")
+    assert expected in c
+    assert "AssertionError" not in c
     assert "[Full evidence report](https://example.invalid/artifact/1)" in c
     assert "Still failing" not in c
 
 
 def test_comment_pr2(scenarios):
     c = render_comment(scenarios["pr2"].to_dict())
-    assert "### ❌ 1 clause regressed · merge blocked" in c
+    assert "### ❌ 1 clause regressed · Foretell check failed" in c
     assert ("  - max_param max_vel_x: pass → fail — configured 1.22 m/s > documented max 1.2 m/s "
             "— source: Technical file TF-02 §3.1") in c
     assert "))" not in c
@@ -86,7 +91,7 @@ def test_comment_still_failing_and_needs_review_stay_short(scenarios):
     c = render_comment(d)
     ls = lines(c)
     assert len(ls) <= 15, c
-    assert ls[1] == "### ❌ 1 clause failing · merge blocked"
+    assert ls[1] == "### ❌ 1 clause failing · Foretell check failed"
     assert "**Still failing**" in c
     assert "- **4.3** Speed control: max_param max_vel_x — configured 1.22 m/s > documented max 1.2 m/s" in c
     assert "**Needs review: applicability changed**" in c
@@ -264,3 +269,33 @@ def test_html_escapes_untrusted_text(tmp_path):
 def test_html_file_links_when_base_given(scenarios):
     html = render_html(scenarios["baseline"].to_dict(), file_url_base="https://github.com/acme/amr/blob/abc123/")
     assert 'href="https://github.com/acme/amr/blob/abc123/config/nav2_params.yaml"' in html
+
+
+
+def test_comment_groups_only_identical_evidence_changes(scenarios):
+    d = scenarios["pr1"].to_dict()
+    # Make 4.8's evidence changes differ from 4.2's: they must no longer share an entry.
+    ch48 = next(ch for ch in d["changes"] if ch["clause"] == "4.8")
+    ch48["evidence_changes"] = ch48["evidence_changes"][:1]
+    c = render_comment(d)
+    assert "- **4.2** Braking system: NEEDS_HARDWARE → FAIL" in c
+    assert "- **4.8** Protective devices: NEEDS_HARDWARE → FAIL" in c
+
+
+def test_comment_strips_runner_prefixes():
+    from foretell.format import clean_failure_line
+    assert clean_failure_line("AssertionError: stopping distance 1.467 m") == "stopping distance 1.467 m"
+    assert clean_failure_line("assert 1.467 <= 1.35") == "1.467 <= 1.35"
+    assert clean_failure_line("Failure: field too short") == "field too short"
+    assert clean_failure_line("E   AssertionError: x") == "x"
+    assert clean_failure_line("RuntimeError: fixture broke") == "RuntimeError: fixture broke"
+    assert clean_failure_line("AssertionError:") == "AssertionError:"
+
+
+def test_report_keeps_full_failure_text_and_shows_fixes(scenarios):
+    html = render_html(scenarios["pr1"].to_dict())
+    assert "AssertionError: stopping distance 1.467 m exceeds field 1.35 m" in html
+    assert "Fix: add a field set for 1.2–1.3 m/s with stop field ≥ 1.52 m, or keep max speed ≤ 1.2 m/s" in html
+    assert "a new field set needs ≥ 1.52 m" in html
+    assert "<th>Field supports up to</th>" in html and "1.21 m/s</td>" in html
+    assert "Foretell check failed:" in html and "Merge blocked" not in html

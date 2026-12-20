@@ -132,7 +132,7 @@ def test_bands_demo_pr1_documented_max_raised(repo):
     r = run_speed_field_bands(sfb(1.3), root)
     assert r.outcome == "fail"
     assert r.message == "no protective field covers 1.2–1.3 m/s"
-    assert r.details["gaps"] == [{"from": 1.2, "to": 1.3}]
+    assert r.details["gaps"] == [{"from": 1.2, "to": 1.3, "min_stop_field_m": 1.5171}]
 
 
 def test_band_too_small_names_band(repo):
@@ -189,3 +189,48 @@ def test_coverage_gaps(intervals, limit, gaps):
     assert len(got) == len(gaps)
     for (a, b), (c, d) in zip(got, gaps):
         assert a == pytest.approx(c) and b == pytest.approx(d)
+
+
+# ---------------------------------------------------------------- suggested fixes (calculated, demo numbers)
+
+from foretell.checks import max_speed_for_field, round_down, round_up  # noqa: E402
+
+
+def test_max_speed_for_field_demo_top_band():
+    v = max_speed_for_field(1.35, 0.12, 0.08, 0.70, 0.05)
+    assert v == pytest.approx(1.2163, abs=1e-4)
+    assert required_stopping_distance(v, 0.12, 0.08, 0.70, 0.05) == pytest.approx(1.35)
+    assert round_down(v) == pytest.approx(1.21)
+    assert max_speed_for_field(0.04, 0.12, 0.08, 0.70, 0.05) == 0.0
+
+
+def test_rounding_is_conservative():
+    assert round_up(1.5171) == pytest.approx(1.52) and round_up(1.52) == pytest.approx(1.52)
+    assert round_down(1.2163) == pytest.approx(1.21) and round_down(1.21) == pytest.approx(1.21)
+
+
+def test_fix_for_uncovered_range_demo_pr1(repo):
+    r = run_speed_field_bands(sfb(1.3), repo("config/safety_fields.yaml", FIELDS))
+    assert r.details["gaps"][0]["min_stop_field_m"] == pytest.approx(1.5171, abs=1e-4)
+    assert r.details["fixes"] == ["Fix: add a field set for 1.2–1.3 m/s with stop field ≥ 1.52 m, "
+                                  "or keep max speed ≤ 1.2 m/s"]
+    assert r.details["bands"][2]["max_supported_speed_mps"] == pytest.approx(1.2163, abs=1e-4)
+
+
+def test_fix_for_middle_gap_has_no_max_speed_option(repo):
+    text = FIELDS.replace("{v_max: 1.2, stop_field_m: 1.35}", "{v_min: 0.9, v_max: 1.2, stop_field_m: 1.35}")
+    r = run_speed_field_bands(sfb(1.2), repo("config/safety_fields.yaml", text))
+    # 0.9·0.2 + 0.81/1.4 + 0.05 = 0.8086 m -> 0.81 m
+    assert r.details["fixes"] == ["Fix: add a field set for 0.8–0.9 m/s with stop field ≥ 0.81 m"]
+
+
+def test_fix_for_band_too_short(repo):
+    r = run_speed_field_bands(sfb(1.2), repo("config/safety_fields.yaml", FIELDS.replace("stop_field_m: 1.35", "stop_field_m: 1.25")))
+    # v²/1.4 + 0.2v + 0.05 = 1.25  ->  v² + 0.28v - 1.68 = 0  ->  v ≈ 1.1637 m/s; 1.2 m/s needs 1.3186 m -> 1.32 m
+    assert r.details["bands"][2]["max_supported_speed_mps"] == pytest.approx(1.1637, abs=1e-4)
+    assert r.details["fixes"] == ["Fix: band 3's 1.25 m field supports up to 1.16 m/s; lower its v_max to ≤ 1.16 m/s "
+                                  "or enlarge the stop field to ≥ 1.32 m"]
+
+
+def test_no_fixes_when_passing(repo):
+    assert run_speed_field_bands(sfb(1.2), repo("config/safety_fields.yaml", FIELDS)).details["fixes"] == []
