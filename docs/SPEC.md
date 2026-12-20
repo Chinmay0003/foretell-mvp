@@ -403,7 +403,7 @@ Uses `argparse`. Dependencies: `pyyaml>=5.4` and `jinja2>=3.0`, kept broad so in
 
 A separate small repo, laid out like a real AMR company's repo, that shows the full flow:
 
-- ROS 2-style layout, framed as "PalletRunner 600 navigation software": an `ament_python` package `palletrunner_nav/`, plus `config/`, `docs/` and `tests/`. Workflows use `Chinmay0003/foretell-mvp@v0.1.0` on `ubuntu-latest`.
+- ROS 2-style layout, framed as "PalletRunner 600 navigation software": an `ament_python` package `palletrunner_nav/`, plus `config/`, `docs/` and `tests/`. Workflows use `Chinmay0003/foretell-mvp@main` (until `v0.1.0` is pushed) on `ubuntu-latest`.
 - `.github/CODEOWNERS` assigns `config/safety_fields.yaml`, `docs/` and `foretell.yaml` to a placeholder `@palletrunner/safety-team`. The three lines are commented out, because the team doesn't exist and GitHub would flag them.
 
 - Robot: **PalletRunner 600** pallet mover, 600 kg payload, front and rear safety laser scanners (PLd), documented max speed 1.2 m/s automatic and 0.5 m/s manual.
